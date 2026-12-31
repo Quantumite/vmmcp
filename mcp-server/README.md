@@ -1,5 +1,7 @@
 # vmmcp: an MCP server for virtual machines
 
+<!-- mcp-name: io.github.Quantumite/vmmcp -->
+
 Lets an LLM open a VM by name, run commands or code on it, and move files in and out. It talks
 to the small VM agent in each guest, on KVM/QEMU, Proxmox, Hyper-V, VMware Workstation or VirtualBox, over the network, a serial port or pipe, or the platform's guest tools.
 

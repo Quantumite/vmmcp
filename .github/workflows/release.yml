@@ -4,7 +4,8 @@ name: Release
 # package, attests where each file was built, and puts them all on a draft GitHub release. Read the
 # draft, then publish it from the Releases page: publish.yml then sends the Python package to PyPI.
 #
-# Before tagging, set the same version in mcp-server/pyproject.toml and vm-agent/ops.go.
+# Before tagging, set the same version in mcp-server/pyproject.toml, mcp-server/server.json (twice)
+# and vm-agent/ops.go.
 
 on:
   push:
@@ -25,6 +26,7 @@ jobs:
           v=${GITHUB_REF_NAME#v}
           grep -qx "version = \"$v\"" mcp-server/pyproject.toml || { echo "::error::mcp-server/pyproject.toml is not at version $v"; exit 1; }
           grep -qx "var version = \"$v\"" vm-agent/ops.go || { echo "::error::vm-agent/ops.go is not at version $v"; exit 1; }
+          [ "$(grep -c "\"version\": \"$v\"" mcp-server/server.json)" = 2 ] || { echo "::error::mcp-server/server.json is not at version $v"; exit 1; }
 
   agent:
     needs: check

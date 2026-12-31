@@ -1,6 +1,7 @@
 # vmmcp
 
-**Give your AI assistant its own virtual machines.**
+**Push a program into a virtual machine, test it, and pull the results back, with an LLM on your host
+driving the analysis.**
 
 [![CI](https://github.com/Quantumite/vmmcp/actions/workflows/ci.yml/badge.svg)](https://github.com/Quantumite/vmmcp/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/vmmcp)](https://pypi.org/project/vmmcp/)
@@ -9,13 +10,16 @@
 
 <!-- A short recording goes here: an assistant opening a VM, running something and pulling a file. -->
 
-vmmcp is an [MCP](https://modelcontextprotocol.io) server that lets an LLM open a virtual machine by
-name, run commands or code in it, and copy files in and out. A small agent inside each VM does the
-work and sends the results back.
+Testing a program from the host inside a guest usually means juggling `vmrun`, guest tools or SSH:
+a different tool, login and set of quirks for every platform, and none of it made for an LLM to drive.
+vmmcp replaces them with one small set of tools that work the same way on every platform: open a VM by
+name, push a program in, run it, and pull the results out. Each VM's entry in one config file decides
+how the tools reach it, what they may do and how long they may take, so the LLM stays on your host
+and does the analysis there.
 
-Coding assistants normally work on the machine they run on. With vmmcp they can also work somewhere
-else: test on Windows from a Linux desktop, try an installer on a clean VM, build and run on ARM, or
-poke at something risky in a VM you can throw away.
+vmmcp is an [MCP](https://modelcontextprotocol.io) server. A small agent inside each VM does the work
+and sends the results back. Use it to test a build on Windows from a Linux desktop, try an installer on
+a clean VM, run a program on ARM, or watch what something does in a VM you can throw away.
 
 ```
 LLM  <-- MCP -->  vmmcp server  <-- network, serial port, vsock or guest tools -->  vm-agent (in the VM)

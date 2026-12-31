@@ -13,7 +13,7 @@ to the small VM agent in each guest, on KVM/QEMU, Proxmox, Hyper-V, VMware Works
 
 ## Set up
 
-1. Install the [VM agent](../vm-agent/README.md) in the guest and note its token.
+1. Install the [VM agent](https://github.com/Quantumite/vmmcp/blob/main/vm-agent/README.md) in the guest and note its token.
 2. On the machine that will run this server (Python 3.11 or later):
    `python -m venv .venv`, then `.venv/bin/pip install .`
    (on Windows, `.venv\Scripts\pip install .`).
@@ -102,4 +102,4 @@ so named pipes are untested. `CLAUDE.md` lists the test commands and what to do 
 
 `providers.py` starts and stops VMs and `channels.py` carries requests. Each has a small interface and a
 table at the bottom to add to. The protocol with the agent is in
-[`../protocol/PROTOCOL.md`](../protocol/PROTOCOL.md).
+[`protocol/PROTOCOL.md`](https://github.com/Quantumite/vmmcp/blob/main/protocol/PROTOCOL.md).

@@ -21,13 +21,21 @@ The message format is in [`../protocol/PROTOCOL.md`](../protocol/PROTOCOL.md).
 
 ## Install
 
-Copy the installer and the matching binary into the VM, in one folder. `./build.sh` puts the binaries in
-`dist/`.
+Copy the installer and the matching binary into the VM, in one folder. Each
+[release](https://github.com/Quantumite/vmmcp/releases) has both installers, a binary for every
+platform below, and `SHA256SUMS` to check them with (`sha256sum -c --ignore-missing SHA256SUMS`). To
+build them yourself, `./build.sh` puts them in `dist/`, or `go install
+github.com/Quantumite/vmmcp/vm-agent@latest` builds one for the machine it runs on.
+
+| Guest | File |
+|---|---|
+| Linux on x86-64, ARM64, 32-bit ARM, x86, RISC-V | `vm-agent-linux-amd64`, `-arm64`, `-arm`, `-386`, `-riscv64` |
+| Windows on x86-64, ARM64 | `vm-agent-windows-amd64.exe`, `vm-agent-windows-arm64.exe` |
 
 **Linux** (as root, needs systemd):
 
 ```sh
-./install.sh --listen 192.168.56.10:8765    # or --serial /dev/ttyS1, or both, or neither
+sh install.sh --listen 192.168.56.10:8765    # or --serial /dev/ttyS1, or both, or neither
 ```
 
 **Windows** 10, Server 2016 or later (elevated PowerShell):

@@ -15,8 +15,9 @@ LLM  <-- MCP -->  mcp-server  <-- network, serial port, vsock or guest tools -->
 
 ## Start
 
-1. Build the agent with `vm-agent/build.sh`, which needs Go, or take a ready-made binary from a release if
-   there is one.
+1. Download the agent for your VM, with `install.sh` or `install.ps1`, from
+   [Releases](https://github.com/Quantumite/vmmcp/releases). Or build it with `vm-agent/build.sh`, which
+   needs Go.
 2. [Install the agent](vm-agent/README.md#install) in the VM.
 3. [Set up the MCP server](mcp-server/README.md#set-up) and add it to your MCP client.
 

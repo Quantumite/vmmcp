@@ -23,8 +23,11 @@ import (
 	"time"
 )
 
+// version is what health and "vm-agent version" report. A release build sets it from the tag:
+// -ldflags "-X main.version=..." (see build.sh).
+var version = "0.1.0"
+
 const (
-	version      = "0.3.0"
 	maxJSONBody  = 4 << 20
 	execIDEnvVar = "VM_AGENT_EXEC_ID"
 )

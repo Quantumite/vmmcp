@@ -2,8 +2,36 @@
 name = "vmmcp"
 version = "0.1.0"
 description = "MCP server that lets an LLM work on virtual machines through a small agent"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Quantumite" }]
 requires-python = ">=3.11"
 dependencies = ["mcp>=2.4,<3", "httpx>=0.27"]
+keywords = ["mcp", "model-context-protocol", "llm", "virtual-machines", "kvm", "libvirt", "proxmox", "hyper-v", "virtualbox", "vmware"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: System Administrators",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: System :: Emulators",
+    "Topic :: System :: Systems Administration",
+    "Topic :: Software Development :: Testing",
+]
+
+[project.urls]
+Homepage = "https://github.com/Quantumite/vmmcp"
+Documentation = "https://github.com/Quantumite/vmmcp/blob/main/mcp-server/README.md"
+Repository = "https://github.com/Quantumite/vmmcp"
+Issues = "https://github.com/Quantumite/vmmcp/issues"
+Releases = "https://github.com/Quantumite/vmmcp/releases"
 
 [project.optional-dependencies]
 test = ["pytest>=8", "pytest-asyncio>=0.24"]
@@ -12,7 +40,7 @@ test = ["pytest>=8", "pytest-asyncio>=0.24"]
 vmmcp = "vmmcp.server:main"
 
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]

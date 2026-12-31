@@ -83,13 +83,18 @@ class Session:
         data = self._json(await self._call("POST", "/exec", json=body, timeout=timeout_s + 15))
         out, cut_out = self._clip(str(data.get("stdout", "")))
         err, cut_err = self._clip(str(data.get("stderr", "")))
-        return {
+        result = {
             "exit_code": data.get("exit_code"),
             "stdout": out,
             "stderr": err,
             "timed_out": bool(data.get("timed_out")),
             "truncated": bool(data.get("truncated")) or cut_out or cut_err,
         }
+        windows = data.get("open_windows")
+        if isinstance(windows, list) and windows:
+            # Written by programs in the guest: text only, a few lines, nothing secret.
+            result["open_windows"] = [self._clip(str(w))[0][:1000] for w in windows[:10]]
+        return result
 
     def _clip(self, text: str) -> tuple[str, bool]:
         text, limit = redact(text, self.vm.secrets), self.cfg.max_output_chars

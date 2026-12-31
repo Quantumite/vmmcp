@@ -28,6 +28,11 @@ Which channel uses what:
   - The command runs in the default shell: `/bin/sh -c` on Linux, `cmd.exe /d /s /c` on Windows.
   - Bytes that are not valid UTF-8 are replaced, not refused.
   - A command that fails is still status 200. `exit_code` is null if it was killed on timeout.
+  - Optional `"open_windows": [str]`, only on a timeout: the visible windows of the command's
+    processes just before the kill, each as `program.exe: title`, then its text and `[Buttons]` in the
+    dialog's own order (a task dialog gives only its title and buttons). A Windows agent that runs
+    as a service has an invisible desktop, so a dialog there (a "cannot find" box, an installer
+    without `/quiet`) waits for an answer until the timeout. Absent when there are none, and on Linux.
   - Optional `"interpreter": str` (python3, bash, powershell...): `command` is then source code, run
     from a temporary file that the agent deletes afterwards.
   - `timeout_s` defaults to 60. Over the agent's maximum (3600 by default) is 400.

@@ -52,6 +52,8 @@ func (t *procTree) Kill() {
 
 func (t *procTree) Close() {}
 
+func (t *procTree) Windows() []string { return nil }
+
 // members lists the live (not zombie) processes of the tree.
 func (t *procTree) members() []int {
 	stats, _ := filepath.Glob("/proc/[0-9]*/stat")

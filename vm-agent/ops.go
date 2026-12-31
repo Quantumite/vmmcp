@@ -104,6 +104,8 @@ type execResult struct {
 	Stderr    string `json:"stderr"`
 	TimedOut  bool   `json:"timed_out"`
 	Truncated bool   `json:"truncated"`
+	// OpenWindows is set on a timeout: what the command may have been waiting on.
+	OpenWindows []string `json:"open_windows,omitempty"`
 }
 
 // capBuffer keeps the first max bytes and drains the rest, so a chatty command
@@ -213,6 +215,9 @@ func (a *Agent) exec(ctx context.Context, body []byte, attrs *[]any) (*execResul
 	case <-ctx.Done():
 	}
 	if killed {
+		if res.TimedOut {
+			res.OpenWindows = tree.Windows() // before the kill closes them
+		}
 		tree.Kill()
 		select {
 		case <-done:

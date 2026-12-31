@@ -49,8 +49,11 @@ def operate(op, token, path, body, executable=False):
             finally:
                 if tmp:
                     os.unlink(tmp)
-            return _j(200, {"exit_code": code, "stdout": out.decode("utf-8", "replace"),
-                            "stderr": err.decode("utf-8", "replace"), "timed_out": late, "truncated": False})  # fmt: skip
+            answer = {"exit_code": code, "stdout": out.decode("utf-8", "replace"),
+                      "stderr": err.decode("utf-8", "replace"), "timed_out": late, "truncated": False}  # fmt: skip
+            if late:  # what a Windows agent adds when a dialog was open
+                answer["open_windows"] = [f"setup.exe: Setup {TOKEN} [OK]"]
+            return _j(200, answer)
         if op == "put":
             Path(path).write_bytes(body)
             if executable:

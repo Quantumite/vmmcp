@@ -99,12 +99,12 @@ tell me what fails."*
 |---|---|
 | KVM/QEMU through libvirt, on Linux | **Tested** with real Linux guests on x86-64 and ARM64, over every channel |
 | Proxmox VE | Experimental: tested against an imitation of its API |
-| Hyper-V | Experimental: scripts tested with mocked cmdlets |
+| Hyper-V | **Tested** with a Linux and a Windows guest, over every channel: [setup and results](docs/hyperv.md) |
 | VMware Workstation and Fusion | Experimental: tested against an imitation of `vmrun` |
 | VirtualBox | Experimental: tested against an imitation of `VBoxManage` |
 
 The agent runs on Linux (x86-64, ARM64, 32-bit ARM, x86, RISC-V) and Windows (x86-64, ARM64). Its
-tests pass on Windows 11; its installer and service have not been tried on real Windows yet.
+installer and service have run on Windows Server 2025 under Hyper-V; Windows on ARM64 has not been tried.
 The server's tests pass on Linux and Windows; macOS should work but has not been tried. Each part's
 README lists exactly what was tested.
 

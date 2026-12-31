@@ -187,8 +187,9 @@ Limits to know about:
 | Ubuntu 24.04 guest under libvirt, by the MCP server's tests | `install.sh`, commands and files over network, serial and virtio-serial, and a 9p shared folder | pass |
 | The kernel's own vsock host side (`/dev/vhost-vsock`), by the MCP server's tests, in a VM inside a VM | A program put and run, and 2 MB put and pulled, with a 6.8.0-31 guest kernel | pass |
 | Windows 11 on x86-64 | `go test ./...`: `cmd.exe`, the job object that kills a process tree, files, HTTPS and `oneshot` | pass |
-| Real Windows | the service, `install.ps1` (syntax checked only), PowerShell code, a COM port | **not tested** |
-| Hyper-V, VMware, VirtualBox, Proxmox | nothing | **not tested** |
+| Windows Server 2025 guest under Hyper-V, by the MCP server's clients | `install.ps1` (install and upgrade), the service, `cmd.exe` and PowerShell, 1 MiB round trips over HTTPS, a COM port and `oneshot` through PowerShell Direct | pass |
+| Ubuntu 24.04 guest under Hyper-V | `install.sh`, commands and 1 MiB round trips over HTTPS and a COM port (`/dev/ttyS1`) | pass |
+| VMware, VirtualBox, Proxmox | nothing | **not tested** |
 
 (*) The vsock host side was the user-space program `vhost-device-vsock`, because the build machine has
 no `/dev/vhost-vsock`. The guest side is the real kernel driver.

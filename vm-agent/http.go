@@ -52,6 +52,17 @@ func (a *Agent) httpHandler() http.Handler {
 				res, err := a.copy(body, &attrs)
 				reply(res, err)
 			}
+		case "GET /desktop":
+			res, err := a.desktopOp(r.Context())
+			reply(res, err)
+		case "POST /desktop/close":
+			body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxJSONBody))
+			if err != nil {
+				reply(nil, errf(413, "cannot read the request body: %v", err))
+				return
+			}
+			res, err := a.closeOp(r.Context(), body)
+			reply(res, err)
 		case "PUT /files":
 			attrs = append(attrs, "path", path)
 			if r.ContentLength > a.cfg.MaxFileBytes {

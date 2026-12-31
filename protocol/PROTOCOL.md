@@ -152,10 +152,10 @@ Send a frame in writes of at most 16 KiB, because one 64 KiB write did not get t
 
 ## Desktop helper (Windows)
 
-The Windows agent is a service running as LocalService in session 0, whose desktop nobody sees. To
-show a program to a signed-in user, the service has a second copy of itself, the helper, run in that
-user's session as that user, and passes it the requests that name a desktop session. Not written
-yet; `docs/hyperv.md` has the tests it is based on.
+The Windows agent is a service running as LocalService (or LocalSystem, with `-FullControl`) in
+session 0, whose desktop nobody sees. To show a program to a signed-in user, the service has a second
+copy of itself, the helper, run in that user's session as that user, and passes it the requests that
+name a desktop session. `docs/hyperv.md` has the tests the design is based on.
 
 It is off unless installed, because it lets whoever holds the agent's token act as any user who signs
 in. The helper runs without elevation, but on Windows Server the built-in Administrator has no UAC
@@ -163,7 +163,8 @@ filtering, so a helper in that account is a full administrator.
 
 ### Start
 
-`install.ps1 -Desktop` registers the task `\vmmcp\desktop-helper`:
+`install.ps1 -Desktop` registers the task `\vmmcp-desktop-helper`, in the root folder, where the tests
+showed that LocalService can reach it:
 
 - Action `"<install folder>\vm-agent.exe" desktop-helper`, with no other arguments.
 - Principal: the group `BUILTIN\Users` (S-1-5-32-545), logon type 4 (group), run level limited. It
@@ -181,7 +182,8 @@ has no helper:
    It never takes the user's session from `WTSGetActiveConsoleSessionId`: in a Hyper-V enhanced
    session or over Remote Desktop the user is not on the console, and that call names an empty one.
    No signed-in user, or several and no session id: 409.
-2. It starts the task in that one session with the Task Scheduler API:
+2. It starts the task in that one session with the Task Scheduler API (the agent runs it through
+   PowerShell's `Schedule.Service` object):
    `IRegisteredTask::RunEx(params=null, flags=TASK_RUN_USE_SESSION_ID (4), sessionID=N, user=null)`.
    Never `schtasks /run` or `Run`, which start a helper in every session with a signed-in member.
    `RunEx` fails with `E_INVALIDARG` (0x80070057) for a session without a user and
@@ -194,12 +196,16 @@ is queued for a later sign-in. That is why step 1 comes first.
 ### Pipe
 
 - The service creates `\\.\pipe\vmmcp-desktop` when it starts, with `FILE_FLAG_FIRST_PIPE_INSTANCE`
-  and `PIPE_REJECT_REMOTE_CLIENTS`. Its access list allows LocalService and INTERACTIVE (S-1-5-4) to
-  read and write, nobody else. If the name is taken, someone else holds it: the agent logs that and
+  and `PIPE_REJECT_REMOTE_CLIENTS`. Its access list is `D:P(A;;GA;;;OW)(A;;GA;;;LS)(A;;0x12018b;;;IU)`:
+  the owner (the service's account) and LocalService may do anything; INTERACTIVE (S-1-5-4) may read
+  and write (`FILE_GENERIC_READ | FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES`) but not create an instance
+  of its own, since `GENERIC_WRITE` would include `FILE_CREATE_PIPE_INSTANCE`. The helper opens the
+  pipe with exactly those rights. The descriptor names the service's own account as owner (`O:` and
+  its SID): without it, LocalSystem's objects belong to Administrators. If the name is taken, someone else holds it: the agent logs that and
   works without a desktop (`health` omits `desktop`).
 - The helper connects as a client. Before it sends anything, it checks that the pipe's owner is
-  LocalService (S-1-5-19) and that its server runs in session 0 (`GetNamedPipeServerSessionId`).
-  Otherwise it exits.
+  LocalService (S-1-5-19) or LocalSystem (S-1-5-18), accounts an ordinary user cannot run as, and that
+  its server runs in session 0 (`GetNamedPipeServerSessionId`). Otherwise it exits.
 - Stream frames as in [Stream frames](#stream-frames) and the stream rules, without the token: both
   ends know each other from the system. The bearer token never reaches the helper.
 - **Hello.** The helper's first frame is a request with `op: "hello"` and the body
@@ -207,24 +213,31 @@ is queued for a later sign-in. That is why step 1 comes first.
   refuses to impersonate a pipe client before any data is read), the service impersonates the client
   (`ImpersonateNamedPipeClient`) and checks `GetNamedPipeClientSessionId`. It refuses with 403, then
   closes, unless the client's token has that user and session, the session is not 0, the version
-  equals its own, and no other helper is connected for that session. Otherwise it answers 200 with
-  `{"idle_s": number}`.
+  equals its own, and no other helper (another `pid`) is connected for that session. Otherwise it
+  answers 200 with `{"idle_s": number, "max_timeout_s": number, "max_output_bytes": int, "max_execs":
+  int}`: the helper has no config file and takes the service's limits.
 - After the hello, the service sends requests (`exec`, `desktop`, `close`) and the helper answers
   them, one at a time per connection.
 - The helper keeps one idle connection. When a request arrives on it, the helper opens another, with
-  its own hello, before it runs the request, so a `close` can arrive while a command runs. At most as
-  many connections as the agent's concurrent command limit.
+  its own hello, before it runs the request, so a `close` can arrive while a command runs. At most
+  `max_execs` + 1 connections. The service may drop a connection to abandon a request; the helper then
+  kills that request's command and opens a new connection.
+- Handles are the helper's own numbers. The service gives the host `<session>-<number>`, such as
+  `2-1`, and passes the number back to that session's helper.
 
 ### Running
 
 - `exec` runs as without a session, with the user's environment and, when `cwd` is null, the user's
   profile folder. An `interpreter` file goes in the user's temporary folder.
 - Every command gets its own job object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, and the helper
-  holds its handle. A detached program lives as long as any process of its job runs.
+  holds its handle. A detached program lives as long as any process of its job runs. Without
+  `detach`, whatever the command leaves running is ended when it returns: `start "" notepad` needs
+  `detach`.
 - Its windows are found as for `open_windows`. In a user's session `IsWindowVisible` works too.
 - A program that hands its work to a process outside the job escapes it: a Store app such as the
-  Windows 11 Calculator, or one that passes its file to a copy that already runs. Its handle is then
-  `gone` at once, and `close` cannot reach that window.
+  Windows 11 Calculator, or one that passes its file to a copy that already runs. Its job empties
+  before a window shows, so `detach` answers as for a command that ended, and no handle reaches that
+  window.
 
 ### Lifetime
 
@@ -237,7 +250,7 @@ Nothing the helper started outlives it, and the helper never outlives the servic
 - The user signs out: Windows ends the helper and its jobs with it. The service sees the pipe close
   and forgets that session's programs. The agent itself cannot sign anyone out (`logoff` as
   LocalService is access denied), and must not try.
-- A helper that does not answer: the agent runs `schtasks /end /tn \vmmcp\desktop-helper`, which the
+- A helper that does not answer: the agent runs `schtasks /end /tn \vmmcp-desktop-helper`, which the
   descriptor allows. It ends the helpers of every session, and their jobs take their programs.
 
 ### Not tested yet

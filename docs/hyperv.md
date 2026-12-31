@@ -303,7 +303,8 @@ guest with Administrator signed in through Virtual Machine Connection (enhanced 
    allows. Task Scheduler killed the wrapper and the job took Notepad with it.
 
 The design built on this, with a pipe in place of the stop and status files, is "Desktop helper" in
-`protocol/PROTOCOL.md`. Nothing of it is written yet. Its open points were then tested with a probe
+`protocol/PROTOCOL.md`, now built as `vm-agent desktop-helper` and `install.ps1 -Desktop`. Its open
+points were first tested with a probe
 task (same principal and descriptor) that logs its user and session and connects to a test pipe that
 the agent created as LocalService, allowing only LocalService and INTERACTIVE:
 
@@ -322,6 +323,19 @@ the agent created as LocalService, allowing only LocalService and INTERACTIVE:
    `ERROR_FILE_NOT_FOUND`.
 10. Nobody signed in: `schtasks /run` and `RunEx` without a session reported success and did
     nothing; the task stayed ready with no queued instance. `logoff 2` as LocalService: access denied.
+
+The built helper was then tried through the MCP server's own code, with Administrator signed in over
+the enhanced session (session 3), first with the agent as LocalService and then as LocalSystem:
+
+11. The first desktop command started the helper and answered in about a second, as that user, in
+    their profile folder. A hidden `ping` that a command left running without `detach` was gone once
+    the command returned. A detached `ping` with no window got a handle at its 3-second timeout and
+    kept running; a detached Notepad got a handle in 0.2 s with its window named. `close` with a
+    grace period closed Notepad (exited, code 0); with none, it killed the ping. An unknown handle
+    gave 404. Close-all ended the helper, and the next request started it again.
+12. The first LocalSystem try failed with 409: a pipe that LocalSystem creates belongs to
+    Administrators (`O:BA`), not SYSTEM, so the helper refused it. The agent now names its own
+    account as the pipe's owner, and with that, step 11 passed the same way as LocalSystem.
 
 Still open:
 

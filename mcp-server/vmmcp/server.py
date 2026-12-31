@@ -87,17 +87,57 @@ def build(cfg: Config, manager: Manager | None = None) -> MCPServer:
         return await vms.close(vm)
 
     @tool
-    async def run_command(vm: str, command: str, cwd: str | None = None, timeout_s: float | None = None) -> dict[str, Any]:
+    async def run_command(
+        vm: str,
+        command: str,
+        cwd: str | None = None,
+        timeout_s: float | None = None,
+        session: str | int | None = None,
+        detach: bool = False,
+    ) -> dict[str, Any]:
         """Run a shell command on an open VM. Returns exit_code, stdout, stderr, timed_out and truncated.
         exit_code is null if the command was killed at the timeout. On a Windows guest a timeout may add
-        open_windows: dialogs the command was waiting on, which nobody can see or answer there."""
-        return await vms.get(vm).exec(command, cwd, timeout(timeout_s))
+        open_windows: dialogs the command was waiting on, which nobody can see or answer there.
+
+        Windows guests whose open_vm result says desktop: true can show programs to a signed-in user.
+        session "desktop" runs the command as the one signed-in user, on their screen; a number picks a
+        session from list_desktop when several users are signed in. Without detach, the command must end
+        and whatever it leaves running is ended with it. With detach, for a program that stays open, the
+        answer comes once it shows a window (or at timeout_s, which then does not kill it), with handle,
+        pid and windows; end it later with close_program. Without session, commands run in the agent's
+        service account, where no window is ever seen."""
+        return await vms.get(vm).exec(command, cwd, timeout(timeout_s), session=session, detach=detach)
 
     @tool
-    async def run_code(vm: str, code: str, interpreter: str, cwd: str | None = None, timeout_s: float | None = None) -> dict[str, Any]:
+    async def run_code(
+        vm: str,
+        code: str,
+        interpreter: str,
+        cwd: str | None = None,
+        timeout_s: float | None = None,
+        session: str | int | None = None,
+    ) -> dict[str, Any]:
         """Run source code on an open VM with an interpreter such as python, bash or powershell.
-        The agent keeps the code in a temporary file and deletes it afterwards. Same result as run_command."""
-        return await vms.get(vm).exec(code, cwd, timeout(timeout_s), interpreter)
+        The agent keeps the code in a temporary file and deletes it afterwards. Same result as run_command,
+        and session as there."""
+        return await vms.get(vm).exec(code, cwd, timeout(timeout_s), interpreter, session=session)
+
+    @tool
+    async def list_desktop(vm: str) -> dict[str, Any]:
+        """On a Windows guest with the desktop helper: the sessions of signed-in users (id, user, state
+        active or disconnected, whether a helper runs there) and the programs started with detach that
+        still run, with their handles and windows. A program in a disconnected session is not seen until
+        the user reconnects."""
+        return await vms.get(vm).desktop_list()
+
+    @tool
+    async def close_program(vm: str, handle: str, grace_s: float = 5) -> dict[str, Any]:
+        """End a program started with run_command detach, by its handle, or every one with handle "all",
+        which also stops the desktop helpers. Each window first gets a close request, as if its X were
+        clicked; whatever still runs after grace_s seconds (0 to 60) is killed. how says exited, killed
+        or gone (it had already ended); windows lists what was still open when it was killed, such as a
+        save prompt. close_vm leaves programs running."""
+        return await vms.get(vm).desktop_close(None if handle == "all" else handle, grace_s)
 
     @tool
     async def put_file(

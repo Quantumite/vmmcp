@@ -29,6 +29,7 @@ class Session:
     def __init__(self, cfg: Config, vm: Vm, channel: Channel, client: httpx.AsyncClient):
         self.cfg, self.vm, self.channel, self.client = cfg, vm, channel, client
         self.started_vm = False
+        self.desktop = False  # the agent's health says it has a desktop helper
         self._turn = asyncio.Lock() if channel.one_at_a_time else contextlib.nullcontext()
 
     async def _call(self, method: str, path: str, *, timeout: float, **kw) -> httpx.Response:
@@ -74,12 +75,37 @@ class Session:
     async def health(self, timeout: float = 15) -> dict:
         return self._json(await self._call("GET", "/health", timeout=timeout))
 
-    async def exec(self, command: str, cwd: str | None, timeout_s: float, interpreter: str | None = None) -> dict:
+    def _need_desktop(self) -> None:
+        # An agent without a helper ignores the session field, and would run the command unseen.
+        if not self.desktop:
+            raise VmError(
+                f"the agent on {self.vm.name} has no desktop helper. It needs a Windows guest and the agent "
+                "installed with install.ps1 -Desktop; reopen the VM after installing it"
+            )
+
+    async def exec(
+        self,
+        command: str,
+        cwd: str | None,
+        timeout_s: float,
+        interpreter: str | None = None,
+        session: str | int | None = None,
+        detach: bool = False,
+    ) -> dict:
         body: dict = {"command": command, "timeout_s": timeout_s}
         if cwd:
             body["cwd"] = cwd
         if interpreter:
             body["interpreter"] = interpreter
+        if session not in (None, "service"):
+            if not (session == "desktop" or (isinstance(session, int) and not isinstance(session, bool) and session > 0)):
+                raise VmError('session must be "service", "desktop" or a session id that list_desktop shows')
+            self._need_desktop()
+            body["session"] = session
+        if detach:
+            if "session" not in body:
+                raise VmError('detach needs session "desktop" or a session id')
+            body["detach"] = True
         data = self._json(await self._call("POST", "/exec", json=body, timeout=timeout_s + 15))
         out, cut_out = self._clip(str(data.get("stdout", "")))
         err, cut_err = self._clip(str(data.get("stderr", "")))
@@ -92,9 +118,57 @@ class Session:
         }
         windows = data.get("open_windows")
         if isinstance(windows, list) and windows:
-            # Written by programs in the guest: text only, a few lines, nothing secret.
-            result["open_windows"] = [self._clip(str(w))[0][:1000] for w in windows[:10]]
+            result["open_windows"] = self._windows(windows)
+        if isinstance(data.get("handle"), str):  # a detached program that still runs
+            result["handle"] = data["handle"][:100]
+            result["pid"] = data.get("pid") if isinstance(data.get("pid"), int) else None
+            result["windows"] = self._windows(data.get("windows"))
         return result
+
+    def _windows(self, windows) -> list[str]:
+        # Written by programs in the guest: text only, a few lines, nothing secret.
+        if not isinstance(windows, list):
+            return []
+        return [self._clip(str(w))[0][:1000] for w in windows[:10]]
+
+    async def desktop_list(self) -> dict:
+        self._need_desktop()
+        data = self._json(await self._call("GET", "/desktop", timeout=30))
+        sessions = []
+        for s in data.get("sessions") or []:
+            if not isinstance(s, dict):
+                continue
+            programs = [
+                {
+                    "handle": str(p.get("handle", ""))[:100],
+                    "pid": p.get("pid"),
+                    "command": self._clip(str(p.get("command", "")))[0][:300],
+                    "windows": self._windows(p.get("windows")),
+                }
+                for p in s.get("programs") or []
+                if isinstance(p, dict)
+            ]
+            sessions.append(
+                {"id": s.get("id"), "user": str(s.get("user", "")), "state": str(s.get("state", "")), "helper": bool(s.get("helper")), "programs": programs}
+            )
+        return {"sessions": json.loads(redact(json.dumps(sessions), self.vm.secrets))}
+
+    async def desktop_close(self, handle: str | None, grace_s: float) -> dict:
+        self._need_desktop()
+        if not 0 <= grace_s <= 60:
+            raise VmError("grace_s must be from 0 to 60")
+        data = self._json(await self._call("POST", "/desktop/close", json={"handle": handle, "grace_s": grace_s}, timeout=grace_s + 30))
+        programs = [
+            {
+                "handle": str(p.get("handle", ""))[:100],
+                "how": str(p.get("how", "")),
+                "exit_code": p.get("exit_code") if isinstance(p.get("exit_code"), int) else None,
+                "windows": self._windows(p.get("windows")),
+            }
+            for p in data.get("programs") or []
+            if isinstance(p, dict)
+        ]
+        return {"programs": programs}
 
     def _clip(self, text: str) -> tuple[str, bool]:
         text, limit = redact(text, self.vm.secrets), self.cfg.max_output_chars
@@ -248,9 +322,13 @@ class Manager:
                         raise
                 await asyncio.sleep(self._delay)
             session.started_vm = started
+            session.desktop = health.get("desktop") is True
             self._open[name] = session
-            info = {k: health[k] for k in ("os", "arch", "hypervisor", "version", "hostname") if isinstance(health.get(k), str) and health[k]}
-            return {"vm": name, "status": "open", "started_vm": started, "agent": json.loads(redact(json.dumps(info), vm.secrets))}
+            info: dict = {k: health[k] for k in ("os", "arch", "hypervisor", "version", "hostname") if isinstance(health.get(k), str) and health[k]}
+            info = json.loads(redact(json.dumps(info), vm.secrets))
+            if session.desktop:
+                info["desktop"] = True
+            return {"vm": name, "status": "open", "started_vm": started, "agent": info}
 
     @staticmethod
     async def _first_health(session: Session) -> dict:

@@ -18,6 +18,7 @@ var (
 	sendMessageTimeoutW = windows.NewLazySystemDLL("user32.dll").NewProc("SendMessageTimeoutW")
 	isProcessInJob      = windows.NewLazySystemDLL("kernel32.dll").NewProc("IsProcessInJob")
 	getWindowLongW      = windows.NewLazySystemDLL("user32.dll").NewProc("GetWindowLongW")
+	postMessageW        = windows.NewLazySystemDLL("user32.dll").NewProc("PostMessageW")
 )
 
 type windowsPlatform struct{}
@@ -39,10 +40,23 @@ func (windowsPlatform) Shell(command string) *exec.Cmd {
 // procTree is a job object: every process the command starts belongs to it.
 type procTree struct{ job windows.Handle }
 
-func (windowsPlatform) Start(cmd *exec.Cmd, _ string) (ProcTree, error) {
+func (windowsPlatform) Start(cmd *exec.Cmd, _ string) (ProcTree, error) { return startJob(cmd, false) }
+
+// startJob starts cmd in a new job. With killOnClose, closing the job's last
+// handle (Close, or the end of this process) ends every process in it.
+func startJob(cmd *exec.Cmd, killOnClose bool) (*procTree, error) {
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
 		return nil, err
+	}
+	if killOnClose {
+		var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+		info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+		if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
+			uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info))); err != nil {
+			windows.CloseHandle(job)
+			return nil, err
+		}
 	}
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
@@ -53,7 +67,7 @@ func (windowsPlatform) Start(cmd *exec.Cmd, _ string) (ProcTree, error) {
 		windows.CloseHandle(job)
 		return nil, err
 	}
-	fail := func(err error) (ProcTree, error) {
+	fail := func(err error) (*procTree, error) {
 		_ = cmd.Process.Kill()
 		go func() { _ = cmd.Wait() }()
 		windows.CloseHandle(job)
@@ -76,6 +90,45 @@ func (windowsPlatform) Start(cmd *exec.Cmd, _ string) (ProcTree, error) {
 
 func (t *procTree) Kill()  { _ = windows.TerminateJobObject(t.job, 1) } // it may have ended already
 func (t *procTree) Close() { windows.CloseHandle(t.job) }
+
+// active counts the processes still running in the job.
+func (t *procTree) active() int {
+	var info struct { // JOBOBJECT_BASIC_ACCOUNTING_INFORMATION
+		times                                 [4]int64
+		pageFaults, total, active, terminated uint32
+	}
+	const jobObjectBasicAccountingInformation = 1
+	if windows.QueryInformationJobObject(t.job, jobObjectBasicAccountingInformation,
+		uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)), nil) != nil {
+		return 0
+	}
+	return int(info.active)
+}
+
+// askToClose sends WM_CLOSE to the job's shown top-level windows, as if their
+// X were clicked, and reports how many it asked.
+func (t *procTree) askToClose() int {
+	const wmClose = 0x0010
+	asked := 0
+	inJob := map[uint32]bool{}
+	for _, h := range listWindows(0) {
+		var pid uint32
+		if _, err := windows.GetWindowThreadProcessId(h, &pid); err != nil || !shown(h) {
+			continue
+		}
+		in, seen := inJob[pid]
+		if !seen {
+			in = t.member(pid) != ""
+			inJob[pid] = in
+		}
+		if in {
+			if r, _, _ := postMessageW.Call(uintptr(h), wmClose, 0, 0); r != 0 {
+				asked++
+			}
+		}
+	}
+	return asked
+}
 
 // A program that shows a dialog waits until someone answers it. When the agent
 // runs as a service, its desktop is invisible and nobody can, so the command

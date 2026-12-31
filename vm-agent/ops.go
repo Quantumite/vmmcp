@@ -70,6 +70,12 @@ type Agent struct {
 	slots     chan struct{}
 	platform  Platform
 	arch      Arch
+
+	// desktop reaches the helpers in users' sessions; nil where there are none.
+	desktop Desktop
+	// helper is set only in the desktop helper, which takes requests from the
+	// service over its pipe and has no token.
+	helper helperSide
 }
 
 func newAgent(cfg *Config, log *slog.Logger) *Agent {
@@ -84,18 +90,24 @@ func (a *Agent) authorized(token string) bool {
 
 func (a *Agent) health() []byte {
 	host, _ := os.Hostname()
-	b, _ := json.Marshal(map[string]string{
+	h := map[string]any{
 		"status": "ok", "version": version, "os": runtime.GOOS, "arch": runtime.GOARCH, "hostname": host,
 		"hypervisor": a.arch.Hypervisor(),
-	})
+	}
+	if a.desktop != nil && a.desktop.Available() {
+		h["desktop"] = true
+	}
+	b, _ := json.Marshal(h)
 	return b
 }
 
 type execRequest struct {
-	Command     string   `json:"command"`
-	Cwd         *string  `json:"cwd"`
-	TimeoutS    *float64 `json:"timeout_s"`
-	Interpreter string   `json:"interpreter"`
+	Command     string          `json:"command"`
+	Cwd         *string         `json:"cwd"`
+	TimeoutS    *float64        `json:"timeout_s"`
+	Interpreter string          `json:"interpreter"`
+	Session     json.RawMessage `json:"session"` // see parseSession
+	Detach      bool            `json:"detach"`
 }
 
 type execResult struct {
@@ -133,8 +145,9 @@ func (b *capBuffer) result() (string, bool) {
 }
 
 // exec runs one command. Cancelling ctx (the host went away, or the agent is
-// stopping) kills the command like a timeout does.
-func (a *Agent) exec(ctx context.Context, body []byte, attrs *[]any) (*execResult, error) {
+// stopping) kills the command like a timeout does. The result is an
+// *execResult, or the JSON a desktop helper answered.
+func (a *Agent) exec(ctx context.Context, body []byte, attrs *[]any) (any, error) {
 	var req execRequest
 	if err := json.Unmarshal(body, &req); err != nil {
 		return nil, errf(400, "bad exec JSON: %v", err)
@@ -156,6 +169,28 @@ func (a *Agent) exec(ctx context.Context, body []byte, attrs *[]any) (*execResul
 	if timeout <= 0 || timeout > a.cfg.MaxTimeoutS {
 		return nil, errf(400, "timeout_s must be above 0 and at most %g", a.cfg.MaxTimeoutS)
 	}
+	// In the helper every command is its own: the service already chose the session.
+	if a.helper == nil {
+		session, err := parseSession(req.Session)
+		if err != nil {
+			return nil, err
+		}
+		if session != sessionService {
+			if a.desktop == nil || !a.desktop.Available() {
+				return nil, errf(501, "this guest has no desktop helper: it is not Windows, or install.ps1 -Desktop was not run")
+			}
+			*attrs = append(*attrs, "session", session, "detach", req.Detach)
+			release, err := a.takeSlot()
+			if err != nil {
+				return nil, err
+			}
+			defer release()
+			return a.desktop.Exec(ctx, session, body, timeout)
+		}
+		if req.Detach {
+			return nil, errf(400, "detach needs a desktop session")
+		}
+	}
 	cwd := a.cfg.DefaultCwd
 	if req.Cwd != nil && *req.Cwd != "" {
 		cwd = *req.Cwd
@@ -167,35 +202,42 @@ func (a *Agent) exec(ctx context.Context, body []byte, attrs *[]any) (*execResul
 		return nil, errf(400, "cwd is not a folder: %s", cwd)
 	}
 
-	select {
-	case a.slots <- struct{}{}:
-		defer func() { <-a.slots }()
-	default:
-		return nil, errf(429, "%d commands are already running", a.cfg.MaxExecs)
+	release, err := a.takeSlot()
+	if err != nil {
+		return nil, err
 	}
+	defer release()
 
 	var cmd *exec.Cmd
+	cleanup := func() {}
 	if req.Interpreter == "" {
 		cmd = a.platform.Shell(req.Command)
 	} else {
-		c, cleanup, err := scriptCommand(req.Interpreter, req.Command)
+		c, done, err := scriptCommand(req.Interpreter, req.Command)
 		if err != nil {
 			return nil, err
 		}
-		defer cleanup()
-		cmd = c
+		cmd, cleanup = c, done
 	}
 	id := make([]byte, 16)
 	rand.Read(id)
 	marker := execIDEnvVar + "=" + hex.EncodeToString(id)
+	cmd.Dir, cmd.Env = cwd, append(os.Environ(), marker)
+	if req.Detach { // only the helper gets here
+		return a.helper.detach(cmd, cleanup, req.Command, timeout)
+	}
+	defer cleanup()
 	stdout := &capBuffer{max: a.cfg.MaxOutputBytes}
 	stderr := &capBuffer{max: a.cfg.MaxOutputBytes}
-	cmd.Dir, cmd.Env = cwd, append(os.Environ(), marker)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	// Do not wait for ever on a background process that kept the output open.
 	cmd.WaitDelay = 500 * time.Millisecond
 
-	tree, err := a.platform.Start(cmd, marker)
+	start := a.platform.Start
+	if a.helper != nil {
+		start = a.helper.start // nothing it starts may outlive the helper
+	}
+	tree, err := start(cmd, marker)
 	if err != nil {
 		return nil, errf(500, "could not start the command: %v", err)
 	}
@@ -238,6 +280,16 @@ func (a *Agent) exec(ctx context.Context, body []byte, attrs *[]any) (*execResul
 	res.Truncated = t1 || t2
 	*attrs = append(*attrs, "timed_out", res.TimedOut, "truncated", res.Truncated)
 	return res, nil
+}
+
+// takeSlot counts a command against max_concurrent_execs.
+func (a *Agent) takeSlot() (release func(), err error) {
+	select {
+	case a.slots <- struct{}{}:
+		return func() { <-a.slots }, nil
+	default:
+		return nil, errf(429, "%d commands are already running", a.cfg.MaxExecs)
+	}
 }
 
 // scriptCommand writes source code to a private temporary folder and returns

@@ -272,6 +272,16 @@ Fixed:
 - The agent now logs a warning when it drops a damaged or incomplete frame, instead of nothing.
 - Clearer errors: a refused COM-port pipe now says it needs administrator rights (it said "Is the VM
   running?" and retried for 3 seconds), and a Hyper-V permission error says how to get the rights.
+- **A command that opened a dialog timed out with nothing to say why.** The agent is a service, so
+  its desktop is invisible: `start "" calc.exe` on Server Core (which has no Calculator) shows a
+  "cannot find" box that nobody can answer, and the command ran until its timeout with empty output.
+  A timeout now returns `open_windows` with each window's program, title, text and buttons, here
+  `cmd.exe: no-such-program-xyz.exe [OK]`. That box is a task dialog, whose message only UI Automation
+  can read, so its text is missing; a classic message box includes it. `IsWindowVisible` is always
+  false on a service's desktop, so the agent reads each window's `WS_VISIBLE` style instead.
+
+Not a bug, but worth knowing: GUI programs never appear on anyone's screen. The agent runs as
+LocalService in session 0, and the test guest is Server Core, without a desktop or Calculator.
 
 Still open:
 

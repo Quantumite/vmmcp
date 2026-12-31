@@ -163,6 +163,7 @@ async def test_timeout_limits_and_concurrency(env):
             await ok(c, "open_vm", vm=vm)
             r = await ok(c, "run_command", vm=vm, command=py("import time; time.sleep(3)"), timeout_s=0.5)
             assert r["timed_out"] and r["exit_code"] is None
+            assert r["open_windows"] == ["setup.exe: Setup [redacted] [OK]"]
             assert "timeout_s" in await fails(c, "run_command", vm=vm, command="true", timeout_s=99999)
             rs = await asyncio.gather(*(ok(c, "run_command", vm=vm, command=f"echo {i}") for i in range(8)))
             assert [r["stdout"].strip() for r in rs] == [f"{i}" for i in range(8)]

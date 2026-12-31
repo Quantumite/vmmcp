@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -34,6 +35,21 @@ func TestBackgroundChildSurvivesSuccess(t *testing.T) {
 	time.Sleep(6 * time.Second)
 	if _, err := os.Stat(file); err != nil {
 		t.Fatal("the background child did not finish")
+	}
+}
+
+// A dialog waits for an answer that never comes. The timeout must say what it shows.
+// Run interactively, this shows a "vmmcp title" message box on your desktop for up to 15 s.
+func TestTimeoutReportsDialog(t *testing.T) {
+	a, _ := testAgent(t)
+	ps := `Add-Type -AssemblyName System.Windows.Forms; [void][Windows.Forms.MessageBox]::Show('vmmcp waits here', 'vmmcp title')`
+	r := mustExec(t, startStream(t, a).call, execJSON(`powershell -NoProfile -Command "`+ps+`"`, 15))
+	if !r.TimedOut || len(r.OpenWindows) != 1 {
+		t.Fatalf("%+v", r)
+	}
+	if w := r.OpenWindows[0]; !strings.HasPrefix(w, "powershell.exe: vmmcp title") ||
+		!strings.Contains(w, "vmmcp waits here") || !strings.Contains(w, "[OK]") {
+		t.Fatalf("%q", w)
 	}
 }
 

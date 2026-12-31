@@ -89,7 +89,8 @@ def build(cfg: Config, manager: Manager | None = None) -> MCPServer:
     @tool
     async def run_command(vm: str, command: str, cwd: str | None = None, timeout_s: float | None = None) -> dict[str, Any]:
         """Run a shell command on an open VM. Returns exit_code, stdout, stderr, timed_out and truncated.
-        exit_code is null if the command was killed at the timeout."""
+        exit_code is null if the command was killed at the timeout. On a Windows guest a timeout may add
+        open_windows: dialogs the command was waiting on, which nobody can see or answer there."""
         return await vms.get(vm).exec(command, cwd, timeout(timeout_s))
 
     @tool

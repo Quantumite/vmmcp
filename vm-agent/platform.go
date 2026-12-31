@@ -42,6 +42,9 @@ type VsockListener interface {
 // ProcTree is a running command with everything it started.
 type ProcTree interface {
 	Kill()
+	// Windows describes the visible windows of the tree's processes, such as a
+	// dialog that waits for an answer. nil where the system has no windows.
+	Windows() []string
 	Close() // frees resources and leaves running processes alone
 }
 

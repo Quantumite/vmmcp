@@ -61,6 +61,10 @@ func (p *serialPort) configure(baud int) error {
 	dcb.BaudRate = uint32(baud)
 	dcb.Flags = 1 | 1<<4 | 1<<12 // binary, DTR on, RTS on; no parity check or flow control
 	dcb.ByteSize, dcb.Parity, dcb.StopBits = 8, 0, 0
+	// There is no flow control, so bytes that arrive while the driver's input buffer is full are lost.
+	// The default buffer lost bytes in every 1 MiB put on a Hyper-V COM port. The driver may round or
+	// refuse the size, and the port still works if it does, so the error is ignored.
+	_ = windows.SetupComm(p.h, 1<<20, 64<<10)
 	if err := windows.SetCommState(p.h, &dcb); err != nil {
 		return err
 	}

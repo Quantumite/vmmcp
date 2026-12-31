@@ -283,6 +283,46 @@ Fixed:
 Not a bug, but worth knowing: GUI programs never appear on anyone's screen. The agent runs as
 LocalService in session 0, and the test guest is Server Core, without a desktop or Calculator.
 
+**Toward GUI programs: a helper in the user's session.** A LocalService service cannot start a
+process in another session, but it can start a scheduled task that does. Tested on the Server Core
+guest with Administrator signed in through Virtual Machine Connection (enhanced session, session 2):
+
+1. As Administrator, register a task with principal group `BUILTIN\Users`, no elevation, and the
+   security descriptor `D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;GRGX;;;LS)`, so LocalService may read and run
+   it and nothing more. `RegisterTaskDefinition` with logon type 4 (group) takes the descriptor.
+2. From the agent, as LocalService: `schtasks /run /tn \vmmcp-desktop-test` succeeded.
+3. The task ran as `VMMCP-WIN\Administrator` in session 2 and its Notepad appeared on that screen.
+4. LocalService could not end that Notepad directly (`taskkill`: access denied), so the task now
+   runs a wrapper in the session. The wrapper starts the program inside a job object with
+   `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, so the program dies with the wrapper however the wrapper
+   ends. The wrapper sits where only administrators can change it; LocalService may write only a
+   `stop` file in a control folder, and read the wrapper's status file there.
+5. Polite close: the agent wrote `stop`; the wrapper sent the program `WM_CLOSE` (`CloseMainWindow`,
+   killing the job if it is still there after 5 s), and Notepad closed within a second.
+6. Hard close: the agent ran `schtasks /end /tn \vmmcp-desktop-test`, which the same descriptor
+   allows. Task Scheduler killed the wrapper and the job took Notepad with it.
+
+The design built on this, with a pipe in place of the stop and status files, is "Desktop helper" in
+`protocol/PROTOCOL.md`. Nothing of it is written yet. Its open points were then tested with a probe
+task (same principal and descriptor) that logs its user and session and connects to a test pipe that
+the agent created as LocalService, allowing only LocalService and INTERACTIVE:
+
+7. LocalService lists sessions and their users: `query session`, `WTSEnumerateSessions` and
+   `WTSQuerySessionInformation` all worked. `WTSGetActiveConsoleSessionId` returned 1, the empty
+   console, while the user was in session 2 over the enhanced session.
+8. Pipe, with Administrator and then a standard user `vmmcp-std` as the client: both read the pipe's
+   owner (S-1-5-19), the server's session (0) and process id. The service read the client's session
+   and impersonated it as that user, but only after reading data from the pipe; before, Windows
+   refuses. The probe confirmed that the built-in Administrator's token is elevated.
+9. Two users (vmmcp-std active on the console, Administrator disconnected): one `schtasks /run` of a
+   parallel task started an instance in both sessions. With "ignore new", one start ran in one session
+   only, and a start for the other was ignored while it ran: the policy is per task.
+   `RunEx(..., TASK_RUN_USE_SESSION_ID, N)` from LocalService started exactly one instance in session
+   N. A session without a user gave `E_INVALIDARG`; a session that does not exist,
+   `ERROR_FILE_NOT_FOUND`.
+10. Nobody signed in: `schtasks /run` and `RunEx` without a session reported success and did
+    nothing; the task stayed ready with no queued instance. `logoff 2` as LocalService: access denied.
+
 Still open:
 
 - A put over COM2 to a Windows file that the agent's account cannot replace sometimes ended as an

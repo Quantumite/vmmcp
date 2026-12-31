@@ -126,6 +126,10 @@ vm-agent oneshot -in REQ -out RESP -rm-in [-b64]
 Raw mode, 8 data bits, no parity, 1 stop bit, no echo, no flow control, 115200 baud (virtual ports
 ignore the speed). No login console (`getty`) may use the same port.
 
+With no flow control, bytes that arrive while the guest's input buffer is full are lost, and the frame
+with them fails its CRC. A Windows agent asks for a 1 MiB input buffer (`SetupComm`): with the default,
+a Windows Server 2025 guest on Hyper-V dropped bytes in every 1 MiB put.
+
 ## Test vector
 
 A health request with header `{"v":1,"id":"01","op":"health","token":"t","seq":0,"more":false}`

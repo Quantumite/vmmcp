@@ -57,7 +57,10 @@ func encodeFrame(h frameHeader, body []byte) []byte {
 }
 
 // decoder finds frames in a byte stream that may hold noise.
-type decoder struct{ buf []byte }
+type decoder struct {
+	buf     []byte
+	damaged int // whole frames dropped for a bad CRC or header since the caller last looked
+}
 
 // next returns the next good frame, or nil when it needs more bytes.
 func (d *decoder) next() *frame {
@@ -83,6 +86,7 @@ func (d *decoder) next() *frame {
 		f := &frame{}
 		if crc32.ChecksumIEEE(d.buf[4:end]) != binary.BigEndian.Uint32(d.buf[end:]) ||
 			json.Unmarshal(d.buf[12:12+hl], &f.h) != nil {
+			d.damaged++
 			d.skip()
 			continue
 		}
@@ -158,6 +162,8 @@ func (a *Agent) serveStream(ctx context.Context, name string, port io.ReadWriteC
 		case b := <-chunks:
 			d.buf = append(d.buf, b...)
 		case <-stall:
+			// A lost byte leaves a frame that never completes: the sender then waits for an ack in vain.
+			c.a.log.Warn("dropped an incomplete frame", "port", c.name, "bytes", len(d.buf))
 			d.skip()
 		case err := <-readErr:
 			return err
@@ -166,6 +172,10 @@ func (a *Agent) serveStream(ctx context.Context, name string, port io.ReadWriteC
 		}
 		for f := d.next(); f != nil; f = d.next() {
 			c.handle(ctx, f)
+		}
+		if d.damaged > 0 {
+			c.a.log.Warn("dropped a damaged frame", "port", c.name, "count", d.damaged)
+			d.damaged = 0
 		}
 	}
 }

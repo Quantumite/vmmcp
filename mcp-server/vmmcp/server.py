@@ -8,6 +8,7 @@ import binascii
 import contextlib
 import functools
 import hashlib
+import importlib.metadata
 import logging
 import os
 import sys
@@ -157,10 +158,18 @@ def build(cfg: Config, manager: Manager | None = None) -> MCPServer:
     return server
 
 
+def _version() -> str:
+    try:
+        return importlib.metadata.version("vmmcp")
+    except importlib.metadata.PackageNotFoundError:
+        return "(not installed)"
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="vmmcp", description="MCP server for virtual machines (stdio)")
     parser.add_argument("--config", default=os.environ.get("VMMCP_CONFIG", "vms.toml"), help="default: $VMMCP_CONFIG or ./vms.toml")
     parser.add_argument("--check", action="store_true", help="check the config file and exit")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {_version()}")
     args = parser.parse_args()
     logging.getLogger("httpx").setLevel(logging.WARNING)
     try:

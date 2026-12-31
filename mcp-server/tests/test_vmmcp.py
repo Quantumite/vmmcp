@@ -317,6 +317,13 @@ async def test_windows_named_pipe():
         server.close()
 
 
+def test_version_option():
+    import subprocess
+
+    r = subprocess.run([sys.executable, "-m", "vmmcp", "--version"], cwd=HERE.parent, capture_output=True, text=True, check=True)
+    assert r.stdout.startswith("vmmcp ") and r.stdout.split()[1][0].isdigit(), r.stdout
+
+
 def test_frame_vector_and_resync():
     header = {"v": 1, "id": "01", "op": "health", "token": "t", "seq": 0, "more": False}
     good = frames.encode(header)

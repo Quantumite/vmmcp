@@ -1,0 +1,22 @@
+name: Feature request
+description: Something vmmcp should do that it does not.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you are trying to do, and where vmmcp gets in the way.
+    validations:
+      required: true
+
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you would like
+      description: A tool, setting, platform or channel. Say if it changes the protocol between server and agent.
+
+  - type: textarea
+    id: other
+    attributes:
+      label: What you do now instead

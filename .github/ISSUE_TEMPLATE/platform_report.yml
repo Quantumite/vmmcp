@@ -1,0 +1,43 @@
+name: Platform report
+description: Tell us that vmmcp works, or does not, on a platform, channel or guest that the READMEs list as untested.
+labels: [platform report]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Several platforms were written from documentation and tested only against imitations. A report
+        that one works is as useful as one that it fails.
+
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      placeholder: "server 0.1.0, agent 0.1.0"
+    validations:
+      required: true
+
+  - type: input
+    id: setup
+    attributes:
+      label: Platform, channel, host and guest
+      placeholder: "Proxmox VE 9.1, guest_tools, server on Debian 13, guest Windows Server 2025 on x86-64"
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: tried
+    attributes:
+      label: What worked
+      options:
+        - label: open_vm and close_vm
+        - label: run_command
+        - label: run_code
+        - label: put_file and pull_file
+        - label: start_on_open and on_close
+        - label: shared folder
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: What failed, and anything else worth knowing
+      description: Replace tokens, passwords and real host names with made-up values.

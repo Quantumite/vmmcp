@@ -1,0 +1,84 @@
+name: Bug report
+description: Something does not work as the READMEs say.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before pasting anything, replace tokens, passwords, certificates, host names and addresses with
+        made-up values. A security problem goes through SECURITY.md instead of an issue.
+
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: "`vmmcp --version` on the host and `vm-agent version` in the guest."
+      placeholder: "server 0.1.0, agent 0.1.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - KVM/QEMU (libvirt)
+        - Proxmox VE
+        - Hyper-V
+        - VMware Workstation or Fusion
+        - VirtualBox
+        - Not platform-specific
+    validations:
+      required: true
+
+  - type: dropdown
+    id: channel
+    attributes:
+      label: Channel
+      options:
+        - network
+        - pipe (serial port, named pipe, Unix socket or vsock)
+        - guest_tools
+        - Not channel-specific
+    validations:
+      required: true
+
+  - type: input
+    id: host
+    attributes:
+      label: Host
+      description: Where the MCP server runs, and the platform's version.
+      placeholder: "Windows 11, VirtualBox 7.2, Python 3.13"
+    validations:
+      required: true
+
+  - type: input
+    id: guest
+    attributes:
+      label: Guest
+      description: Operating system and processor of the VM.
+      placeholder: "Ubuntu 24.04 on arm64"
+    validations:
+      required: true
+
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: config
+    attributes:
+      label: The VM's entry in vms.toml
+      description: With made-up values in place of anything secret or real.
+      render: toml
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Errors and logs
+      description: The tool result or error, the server's stderr, and the agent's log if there is one.
+      render: text

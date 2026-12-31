@@ -1,0 +1,6 @@
+* text=auto
+# These run on Linux, also when checked out on Windows
+*.sh text eol=lf
+*.go text eol=lf
+*.py text eol=lf
+*.s text eol=lf

@@ -1,0 +1,369 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"hash/crc32"
+	"io"
+	"sync"
+	"time"
+)
+
+// The stream encoding from protocol/PROTOCOL.md, for serial ports and other plain
+// two-way byte channels.
+
+const (
+	frameMagic   = "VMA1"
+	maxHeaderLen = 16384
+	maxBodyLen   = 65536
+)
+
+var (
+	partialTimeout = 2 * time.Second  // rule 6
+	ackTimeout     = 10 * time.Second // rule 7
+	uploadIdle     = 30 * time.Second // give up on a put whose host went silent
+)
+
+type frameHeader struct {
+	V      int    `json:"v"`
+	ID     string `json:"id"`
+	Op     string `json:"op,omitempty"`
+	Token  string `json:"token,omitempty"`
+	Path   string `json:"path,omitempty"`
+	Exec   bool   `json:"executable,omitempty"`
+	Status int    `json:"status,omitempty"`
+	Seq    *int   `json:"seq,omitempty"`
+	More   *bool  `json:"more,omitempty"`
+	Ack    *int   `json:"ack,omitempty"`
+}
+
+type frame struct {
+	h    frameHeader
+	body []byte
+}
+
+func encodeFrame(h frameHeader, body []byte) []byte {
+	hb, _ := json.Marshal(h)
+	b := make([]byte, 0, 16+len(hb)+len(body))
+	b = append(b, frameMagic...)
+	b = binary.BigEndian.AppendUint32(b, uint32(len(hb)))
+	b = binary.BigEndian.AppendUint32(b, uint32(len(body)))
+	b = append(b, hb...)
+	b = append(b, body...)
+	return binary.BigEndian.AppendUint32(b, crc32.ChecksumIEEE(b[4:]))
+}
+
+// decoder finds frames in a byte stream that may hold noise.
+type decoder struct{ buf []byte }
+
+// next returns the next good frame, or nil when it needs more bytes.
+func (d *decoder) next() *frame {
+	for {
+		i := bytes.Index(d.buf, []byte(frameMagic))
+		if i < 0 {
+			d.buf = d.buf[max(0, len(d.buf)-len(frameMagic)+1):]
+			return nil
+		}
+		d.buf = d.buf[i:]
+		if len(d.buf) < 12 {
+			return nil
+		}
+		hl, bl := binary.BigEndian.Uint32(d.buf[4:]), binary.BigEndian.Uint32(d.buf[8:])
+		if hl > maxHeaderLen || bl > maxBodyLen {
+			d.skip()
+			continue
+		}
+		end := 12 + int(hl) + int(bl)
+		if len(d.buf) < end+4 {
+			return nil
+		}
+		f := &frame{}
+		if crc32.ChecksumIEEE(d.buf[4:end]) != binary.BigEndian.Uint32(d.buf[end:]) ||
+			json.Unmarshal(d.buf[12:12+hl], &f.h) != nil {
+			d.skip()
+			continue
+		}
+		f.body = bytes.Clone(d.buf[12+hl : end])
+		d.buf = d.buf[end+4:]
+		return f
+	}
+}
+
+// partial reports whether a started frame is waiting for more bytes.
+func (d *decoder) partial() bool { return bytes.HasPrefix(d.buf, []byte(frameMagic)) }
+
+// skip steps past the current magic so the search resumes in bytes already read.
+func (d *decoder) skip() { d.buf = d.buf[len(frameMagic):] }
+
+// streamReq is the one request in progress on a channel.
+type streamReq struct {
+	id     string
+	next   int // next expected seq
+	more   bool
+	body   *io.PipeWriter
+	idle   *time.Timer
+	acks   chan int
+	ctx    context.Context
+	cancel context.CancelFunc
+}
+
+type streamConn struct {
+	a    *Agent
+	name string
+	port io.ReadWriteCloser
+
+	mu  sync.Mutex // guards writes and cur
+	cur *streamReq
+	wg  sync.WaitGroup
+}
+
+// serveStream handles requests until the port fails or closes, and closes it.
+func (a *Agent) serveStream(ctx context.Context, name string, port io.ReadWriteCloser) error {
+	ctx, cancel := context.WithCancel(ctx)
+	c := &streamConn{a: a, name: name, port: port}
+	defer c.wg.Wait()
+	defer c.drop()
+	defer port.Close() // first: it releases a write that holds the lock drop needs
+	defer cancel()
+
+	chunks, readErr := make(chan []byte, 16), make(chan error, 1)
+	go func() {
+		buf := make([]byte, 32<<10)
+		for {
+			n, err := port.Read(buf)
+			if n > 0 {
+				select {
+				case chunks <- bytes.Clone(buf[:n]):
+				case <-ctx.Done():
+					return
+				}
+			}
+			if err != nil {
+				readErr <- err
+				return
+			}
+		}
+	}()
+
+	var d decoder
+	for {
+		var stall <-chan time.Time
+		if d.partial() {
+			stall = time.After(partialTimeout)
+		}
+		select {
+		case b := <-chunks:
+			d.buf = append(d.buf, b...)
+		case <-stall:
+			d.skip()
+		case err := <-readErr:
+			return err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		for f := d.next(); f != nil; f = d.next() {
+			c.handle(ctx, f)
+		}
+	}
+}
+
+// drop abandons the current request: its command is killed, its temporary file
+// deleted and its response discarded.
+func (c *streamConn) drop() {
+	c.mu.Lock()
+	r := c.cur
+	c.cur = nil
+	c.mu.Unlock()
+	if r != nil {
+		r.cancel()
+		r.idle.Stop()
+		r.body.CloseWithError(errors.New("the request was abandoned"))
+	}
+}
+
+// send writes a frame if r is still the current request.
+func (c *streamConn) send(r *streamReq, h frameHeader, body []byte) error {
+	h.V, h.ID = 1, r.id
+	b := encodeFrame(h, body)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.cur != r {
+		return errors.New("the request was abandoned")
+	}
+	_, err := c.port.Write(b)
+	return err
+}
+
+func (c *streamConn) handle(ctx context.Context, f *frame) {
+	h := f.h
+	r := c.cur // only this goroutine changes cur
+	switch {
+	case h.V != 1 || h.ID == "" || h.Status != 0: // Status: our own echo
+		return
+	case h.Ack != nil:
+		if r != nil && r.id == h.ID {
+			select {
+			case r.acks <- *h.Ack:
+			default:
+			}
+		}
+		return
+	case h.Seq == nil:
+		return
+	}
+	more := h.More != nil && *h.More
+
+	if *h.Seq == 0 {
+		if h.Op == "" || (r != nil && r.id == h.ID) {
+			return
+		}
+		c.drop()
+		pr, pw := io.Pipe()
+		r = &streamReq{id: h.ID, body: pw, acks: make(chan int, 1)}
+		r.ctx, r.cancel = context.WithCancel(ctx)
+		r.idle = time.AfterFunc(uploadIdle, func() { pw.CloseWithError(errf(400, "the host stopped sending")) })
+		c.mu.Lock()
+		c.cur = r
+		c.mu.Unlock()
+		if !c.a.authorized(h.Token) {
+			r.idle.Stop()
+			pr.Close()
+			err := errf(401, "bad token")
+			c.a.logRequest("stream", c.name, "unauthorized", 401, time.Now(), nil)
+			c.respond(r, 401, bytes.NewReader(errBody(err)))
+			return
+		}
+		c.wg.Add(1)
+		go func() {
+			defer c.wg.Done()
+			defer r.cancel()
+			c.run(r, h, pr)
+		}()
+	} else if r == nil || r.id != h.ID || !r.more {
+		return
+	} else if *h.Seq != r.next {
+		r.body.CloseWithError(errf(400, "expected seq %d, got %d", r.next, *h.Seq))
+		r.more = false
+		return
+	}
+
+	r.next, r.more = *h.Seq+1, more
+	r.idle.Reset(uploadIdle)
+	if len(f.body) == 0 {
+		// Nothing to pass on.
+	} else if _, err := r.body.Write(f.body); err != nil {
+		// The operation already ended and is sending its response, so no ack.
+		r.idle.Stop()
+		r.more = false
+		return
+	}
+	if more {
+		c.send(r, frameHeader{Ack: h.Seq}, nil)
+	} else {
+		r.idle.Stop()
+		r.body.Close()
+	}
+}
+
+func (c *streamConn) run(r *streamReq, h frameHeader, body *io.PipeReader) {
+	op, path := h.Op, h.Path
+	start, attrs, status := time.Now(), []any(nil), 200
+	defer func() { c.a.logRequest("stream", c.name, op, status, start, attrs) }()
+	defer body.Close()
+
+	var v any
+	var err error
+	switch op {
+	case "health":
+		if _, err = io.Copy(io.Discard, body); err == nil {
+			v = json.RawMessage(c.a.health())
+		}
+	case "exec", "copy":
+		var b []byte
+		if b, err = io.ReadAll(io.LimitReader(body, maxJSONBody+1)); err != nil {
+			break
+		}
+		if len(b) > maxJSONBody {
+			err = errf(413, "the request is too large")
+		} else if op == "exec" {
+			v, err = c.a.exec(r.ctx, b, &attrs)
+		} else {
+			v, err = c.a.copy(b, &attrs)
+		}
+	case "put":
+		attrs = append(attrs, "path", path)
+		v, err = c.a.put(path, body, h.Exec)
+	case "get":
+		attrs = append(attrs, "path", path)
+		if _, err = io.Copy(io.Discard, body); err != nil {
+			break
+		}
+		var f *openFile
+		var size int64
+		if f, size, err = c.a.get(path); err == nil {
+			defer f.Close()
+			if n, serr := c.respond(r, 200, f); serr != nil || n != size {
+				attrs = append(attrs, "aborted", true)
+			}
+			return
+		}
+	default:
+		op, err = "unknown", errf(400, "unknown op")
+	}
+	var out []byte
+	if err != nil {
+		status, out = errStatus(err), errBody(err)
+	} else {
+		out, _ = json.Marshal(v)
+	}
+	body.Close() // an early error must release a sender before it gets the response
+	if _, serr := c.respond(r, status, bytes.NewReader(out)); serr != nil {
+		attrs = append(attrs, "aborted", true)
+	}
+}
+
+// respond sends a response body in frames, waiting for the ack of each frame
+// but the last. It reads one block ahead to know which frame is the last.
+func (c *streamConn) respond(r *streamReq, status int, body io.Reader) (sent int64, err error) {
+	read := func() ([]byte, error) {
+		b := make([]byte, maxBodyLen)
+		n, err := io.ReadFull(body, b)
+		if err == io.EOF || err == io.ErrUnexpectedEOF {
+			err = nil
+		}
+		return b[:n], err
+	}
+	block, err := read()
+	for seq := 0; err == nil; seq++ {
+		var ahead []byte
+		if len(block) == maxBodyLen {
+			if ahead, err = read(); err != nil {
+				return sent, err // the host times out instead of getting a short file
+			}
+		}
+		more := len(ahead) > 0
+		if err = c.send(r, frameHeader{Status: status, Seq: &seq, More: &more}, block); err != nil {
+			return sent, err
+		}
+		sent += int64(len(block))
+		if !more {
+			return sent, nil
+		}
+		timeout := time.After(ackTimeout)
+		for acked := false; !acked; {
+			select {
+			case n := <-r.acks:
+				acked = n == seq
+			case <-timeout:
+				return sent, errors.New("no ack from the host")
+			case <-r.ctx.Done():
+				return sent, r.ctx.Err()
+			}
+		}
+		block = ahead
+	}
+	return sent, err
+}

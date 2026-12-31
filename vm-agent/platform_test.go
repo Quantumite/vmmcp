@@ -1,0 +1,143 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"sync"
+	"testing"
+	"time"
+)
+
+type fakeArch struct{ portableArch }
+
+func (fakeArch) Hypervisor() string { return "TestVisor" }
+
+// brokenStart is the host platform with one method replaced.
+type brokenStart struct{ Platform }
+
+func (brokenStart) Start(*exec.Cmd, string) (ProcTree, error) {
+	return nil, errors.New("no processes here")
+}
+
+// The core must reach the machine only through the interfaces.
+func TestCoreUsesInterfaces(t *testing.T) {
+	a, _ := testAgent(t)
+	a.arch, a.platform = fakeArch{}, brokenStart{hostPlatform}
+	c := startStream(t, a).call
+	_, b := c("health", "", testToken, nil)
+	var h map[string]string
+	json.Unmarshal(b, &h)
+	if h["hypervisor"] != "TestVisor" || h["os"] != runtime.GOOS || h["arch"] != runtime.GOARCH {
+		t.Fatalf("%s", b)
+	}
+	if st, b := c("exec", "", testToken, execJSON("echo x", 5)); st != 500 || !bytes.Contains(b, []byte("no processes here")) {
+		t.Fatalf("%d %s", st, b)
+	}
+}
+
+func TestHostArch(t *testing.T) {
+	name := hostArch.Hypervisor() // must not crash on any CPU
+	for _, r := range name {
+		if r < ' ' || r > '~' {
+			t.Fatalf("not a name: %q", name)
+		}
+	}
+	t.Logf("%s on %s, hypervisor %q", runtime.GOOS, runtime.GOARCH, name)
+}
+
+// Shared folders may refuse chmod. A copy there must still work, over an old
+// file as well as a new one.
+func TestCopyWhereChmodIsRefused(t *testing.T) {
+	chmod = func(p string, _ fs.FileMode) error { return &fs.PathError{Op: "chmod", Path: p, Err: fs.ErrPermission} }
+	defer func() { chmod = os.Chmod }()
+	a, _ := testAgent(t)
+	c := startStream(t, a).call
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "src"), filepath.Join(dir, "dst")
+	for _, text := range []string{"new", "replaced"} {
+		os.WriteFile(src, []byte(text), 0o644)
+		req, _ := json.Marshal(map[string]string{"src": src, "dst": dst})
+		if st, b := c("copy", "", testToken, req); st != 200 {
+			t.Fatalf("%d %s", st, b)
+		}
+		if b, _ := os.ReadFile(dst); string(b) != text {
+			t.Fatalf("%q", b)
+		}
+	}
+}
+
+// fakeVsock hands out prepared connections.
+type fakeVsock struct {
+	Platform
+	conns chan fakeConn
+	done  chan struct{}
+	once  sync.Once
+}
+
+type fakeConn struct {
+	io.ReadWriteCloser
+	cid uint32
+}
+
+func (f *fakeVsock) ListenVsock(uint32) (VsockListener, error) { return f, nil }
+func (f *fakeVsock) Close() error                              { f.once.Do(func() { close(f.done) }); return nil }
+func (f *fakeVsock) Accept() (io.ReadWriteCloser, uint32, error) {
+	select {
+	case c := <-f.conns:
+		return c.ReadWriteCloser, c.cid, nil
+	case <-f.done:
+		return nil, 0, errors.New("closed")
+	}
+}
+
+func TestVsock(t *testing.T) {
+	a, _ := testAgent(t)
+	f := &fakeVsock{Platform: hostPlatform, conns: make(chan fakeConn), done: make(chan struct{})}
+	a.platform = f
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() { a.serveVsock(ctx, 8765); close(stopped) }()
+	connect := func(cid uint32) net.Conn {
+		host, guest := net.Pipe()
+		f.conns <- fakeConn{guest, cid}
+		return host
+	}
+
+	// A program in the VM, or another VM, is refused before it can send anything.
+	for _, cid := range []uint32{1, 3, 42} {
+		c := connect(cid)
+		c.SetReadDeadline(time.Now().Add(2 * time.Second))
+		if _, err := c.Read(make([]byte, 1)); err != io.EOF {
+			t.Fatalf("cid %d: %v", cid, err)
+		}
+	}
+	// Two host connections work at the same time, and one closing leaves the other alone.
+	c1, c2 := connect(vsockHostCID), connect(vsockHostCID)
+	h1, h2 := newStreamHost(t, c1), newStreamHost(t, c2)
+	slow := make(chan int, 1)
+	go func() {
+		st, _ := h1.call("exec", "", testToken, execJSON(onWindows("ping -n 3 127.0.0.1 >nul", "sleep 1"), 20))
+		slow <- st
+	}()
+	checkChannel(t, h2.call, t.TempDir(), 100_000)
+	c2.Close()
+	if st := <-slow; st != 200 {
+		t.Fatal(st)
+	}
+	c1.Close()
+	cancel()
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("vsock did not stop")
+	}
+}

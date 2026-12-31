@@ -1,0 +1,25 @@
+# Local configuration and credentials: never commit these
+vms.toml
+.env
+.env.*
+*.pem
+*.key
+*.token
+token
+config.json
+
+# Build output: ready-made agent binaries belong on the Releases page
+/vm-agent/dist/
+/vm-agent/vm-agent
+*.exe
+*.zip
+
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+*.egg-info/
+build/
+
+# Claude Code's personal settings
+.claude/settings.local.json

@@ -1,0 +1,19 @@
+<domain type='qemu'>
+  <name>@NAME@</name>
+  <memory unit='MiB'>512</memory>
+  <vcpu>2</vcpu>
+  <os>
+    <type arch='aarch64' machine='virt'>hvm</type>
+    <kernel>@DIR@/vmlinuz-arm64</kernel>
+    <initrd>@DIR@/initrd-arm64.gz</initrd>
+    <cmdline>console=ttyAMA0 panic=-1</cmdline>
+  </os>
+  <cpu mode='custom'><model>cortex-a57</model></cpu>
+  <devices>
+    <serial type='file'><source path='@DIR@/console-arm64.log'/></serial>
+    <channel type='unix'>
+      <source mode='bind' path='@DIR@/arm64.sock'/>
+      <target type='virtio' name='vm-agent'/>
+    </channel>
+  </devices>
+</domain>

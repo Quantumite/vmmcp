@@ -1,0 +1,27 @@
+<domain type='@ACCEL@'>
+  <name>@NAME@</name>
+  <memory unit='MiB'>2048</memory>
+  <vcpu>2</vcpu>
+  <os>
+    <type arch='x86_64' machine='q35'>hvm</type>
+    <kernel>@DIR@/vmlinuz</kernel>
+    <cmdline>root=/dev/vda rw console=ttyS0 net.ifnames=0</cmdline>
+  </os>
+  <features><acpi/><apic/></features>
+  <cpu mode='maximum'/>  <!-- the borrowed Python may need newer instructions than the default CPU has -->
+  <devices>
+    <disk type='file' device='disk'>
+      <driver name='qemu' type='qcow2' cache='unsafe'/>
+      <source file='@DIR@/overlay-nested.qcow2'/>
+      <target dev='vda' bus='virtio'/>
+    </disk>
+    <filesystem type='mount' accessmode='squash'>
+      <source dir='/usr'/><target dir='hostusr'/><readonly/>
+    </filesystem>
+    <filesystem type='mount' accessmode='squash'>
+      <source dir='@DIR@/nest'/><target dir='nest'/>
+    </filesystem>
+    <serial type='file'><source path='@DIR@/console-nested.log'/><target port='0'/></serial>
+    <channel type='unix'><target type='virtio' name='org.qemu.guest_agent.0'/></channel>
+  </devices>
+</domain>

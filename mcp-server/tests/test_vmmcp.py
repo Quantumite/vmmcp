@@ -1,0 +1,392 @@
+import asyncio
+import base64
+import dataclasses
+import os
+import socket
+import stat
+import sys
+import tempfile
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+from fake_tools import Proxmox, proxmox
+from mcp import Client, StdioServerParameters
+from stub_agent import TOKEN, Http, Stream, TcpStream, serve
+
+from vmmcp import config, frames
+from vmmcp.errors import VmError
+from vmmcp.server import build
+from vmmcp.sessions import Manager
+
+HERE = Path(__file__).parent
+BINARY = bytes(range(256)) * 800  # 200 KB: several frames, several Proxmox parts
+
+
+WINDOWS = os.name == "nt"
+posix = pytest.mark.skipif(WINDOWS, reason="uses shell scripts, Unix sockets or links")
+
+
+def py(code):
+    """A command line that means the same in sh and cmd.exe. The code must not contain double quotes."""
+    return f'"{sys.executable}" -c "{code}"'
+
+
+def script(path, *argv):
+    path.write_text(f'#!/bin/sh\nexec {sys.executable} {" ".join(map(str, argv))} "$@"\n')
+    path.chmod(path.stat().st_mode | stat.S_IEXEC)
+    return path
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    """A config text for each channel, all of them ending at the stub agent."""
+    for key, value in {"T": TOKEN, "GP": "guest-pw", "PT": "u@pve!t=pve-secret"}.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setenv("FAKE_LOG", str(tmp_path / "log"))
+    monkeypatch.setenv("FAKE_STATE", str(tmp_path / "running"))
+    virsh = script(tmp_path / "virsh", HERE / "fake_tools.py", "virsh")
+    agent = script(tmp_path / "vm-agent", HERE / "stub_agent.py")
+    vmrun = script(tmp_path / "vmrun", HERE / "fake_tools.py", "vmrun")
+    vbox = script(tmp_path / "vbox", HERE / "fake_tools.py", "vbox")
+    (tmp_path / "tmp").mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "tmp"))
+    (tmp_path / "guest").mkdir()
+    (tmp_path / "share").mkdir()
+    http = serve(ThreadingHTTPServer(("127.0.0.1", 0), Http))
+    servers = [http]
+    if not WINDOWS:
+        from stub_agent import UnixStream
+
+        servers.append(serve(UnixStream(str(tmp_path / "s.sock"), Stream)))
+    tcp = serve(TcpStream(("127.0.0.1", 0), type("Noisy", (Stream,), {"noise": True})))
+    pve = proxmox()
+    servers += [tcp, pve]
+    Proxmox.running = False
+    tools = f'type = "guest_tools"\nusername = "guest"\npassword_env = "GP"\nagent_path = "{agent}"\nguest_temp_dir = "{tmp_path}/guest"'
+    network = f'type = "network"\nurl = "http://127.0.0.1:{http.server_port}"'
+
+    def vm(name, platform, channel, ref="x", extra="", tail=""):
+        return f'''[vms.{name}]\nplatform = "{platform}"\nguest_os = "{'windows' if WINDOWS else 'linux'}"\ntoken_env = "T"\nref = "{ref}"\n{extra}
+[vms.{name}.channel]\n{channel}\n{tail}\n'''
+
+    api = f'[vms.NAME.proxmox]\napi_url = "http://127.0.0.1:{pve.server_port}"\nnode = "pve"\napi_token_env = "PT"'
+    power = 'start_on_open = true\non_close = "shutdown"'
+    text = f'[server]\nvirsh = "{virsh}"\nvmrun = "{vmrun}"\nvboxmanage = "{vbox}"\ntransfer_dir = "{tmp_path}/transfer"\n'
+    text += vm("network", "hyperv", network)
+    text += vm("socket", "proxmox", f'type = "pipe"\nendpoint = "{tmp_path}/s.sock"')
+    text += vm("noisy", "virtualbox", f'type = "pipe"\nendpoint = "tcp:127.0.0.1:{tcp.server_address[1]}"')
+    text += vm("vmware", "vmware", tools, "/vms/dev.vmx", power)
+    text += vm("kvm", "kvm", tools, "it's", power)
+    text += vm("vbox", "virtualbox", tools, extra=power)
+    text += vm("proxmox", "proxmox", tools, "101", power, api.replace("NAME", "proxmox"))
+    text += vm("shared", "vmware", network, tail=f'[vms.shared.shared_folder]\nhost_path = "{tmp_path}/share"\nguest_path = "{tmp_path}/share"')
+    (tmp_path / "vms.toml").write_text(text.replace("\\", "/"), encoding="utf-8")
+    yield tmp_path
+    for s in servers:
+        s.shutdown()
+        s.server_close()
+
+
+ALL = ["network", "noisy", "shared"]
+if not WINDOWS:
+    ALL += ["socket", "vmware", "vbox", "proxmox", "kvm"]
+
+
+async def ok(client, tool, **args):
+    r = await client.call_tool(tool, args)
+    assert not r.is_error, r.content
+    assert TOKEN not in str(r) and "guest-pw" not in str(r) and "pve-secret" not in str(r)
+    return r.structured_content
+
+
+async def fails(client, tool, **args):
+    r = await client.call_tool(tool, args)
+    assert r.is_error
+    text = r.content[0].text
+    assert TOKEN not in text and "guest-pw" not in text and "pve-secret" not in text
+    return text
+
+
+@pytest.mark.parametrize("vm", ALL)
+async def test_whole_job_on_every_channel(env, vm):
+    async with Client(build(config.load(env / "vms.toml"))) as c:
+        assert "not open" in await fails(c, "run_command", vm=vm, command="true")
+        assert (await ok(c, "open_vm", vm=vm))["status"] == "open"
+        r = await ok(c, "run_command", vm=vm, command=py("import sys; print('out'); print('err', file=sys.stderr); sys.exit(3)"), cwd=str(env))
+        assert {k: v.replace("\r", "") if isinstance(v, str) else v for k, v in r.items()} == {"exit_code": 3, "stdout": "out\n", "stderr": "err\n", "timed_out": False, "truncated": False}
+        r = await ok(c, "run_code", vm=vm, code="print('\"quotes\" $HOME %PATH%')", interpreter=sys.executable)
+        assert r["stdout"].strip() == '"quotes" $HOME %PATH%'
+        path = str(env / "a file & é.bin")
+        await ok(c, "put_file", vm=vm, path=path, content_base64=base64.b64encode(BINARY).decode())
+        assert Path(path).read_bytes() == BINARY
+        r = await ok(c, "pull_file", vm=vm, path=path)
+        assert r["encoding"] == "base64" and base64.b64decode(r["content"]) == BINARY
+        await ok(c, "put_file", vm=vm, path=path, content="")
+        assert (await ok(c, "pull_file", vm=vm, path=path))["content"] == ""
+        if not WINDOWS:
+            tool = str(env / "tool")
+            await ok(c, "put_file", vm=vm, path=tool, content="#!/bin/sh\necho ran $1; exit 7\n", executable=True)
+            r = await ok(c, "run_command", vm=vm, command=f"{tool} ok")
+            assert (r["exit_code"], r["stdout"]) == (7, "ran ok\n")
+        assert "no such file" in await fails(c, "pull_file", vm=vm, path="/nope")
+        assert (await ok(c, "close_vm", vm=vm))["status"] == "closed"
+        assert "not open" in await fails(c, "pull_file", vm=vm, path=path)
+    # Nothing temporary is left in the guest or the shared folder.
+    assert not os.listdir(env / "guest") and not os.listdir(env / "share")
+    assert not os.listdir(env / "tmp")
+
+
+async def test_real_client_over_stdio_and_no_token_in_logs(env):
+    log = open(env / "stderr", "w+")
+    params = StdioServerParameters(
+        command=sys.executable, args=["-m", "vmmcp", "--config", str(env / "vms.toml")], cwd=str(HERE.parent), env=dict(os.environ)
+    )
+    from mcp.client.stdio import stdio_client
+
+    async with Client(stdio_client(params, errlog=log)) as c:
+        names = {t.name for t in (await c.list_tools()).tools}
+        assert names == {"list_vms", "open_vm", "close_vm", "run_command", "run_code", "put_file", "pull_file"}
+        await ok(c, "open_vm", vm="network")
+        assert (await ok(c, "run_command", vm="network", command="echo hi"))["stdout"].strip() == "hi"
+        await ok(c, "put_file", vm="network", path=str(env / "x"), content="héllo")
+        assert (await ok(c, "pull_file", vm="network", path=str(env / "x")))["content"] == "héllo"
+        await fails(c, "pull_file", vm="network", path="/nope")
+        await ok(c, "close_vm", vm="network")
+    log.seek(0)
+    assert TOKEN not in log.read()
+
+
+async def test_timeout_limits_and_concurrency(env):
+    async with Client(build(config.load(env / "vms.toml"))) as c:
+        for vm in ("network", "noisy"):
+            await ok(c, "open_vm", vm=vm)
+            r = await ok(c, "run_command", vm=vm, command=py("import time; time.sleep(3)"), timeout_s=0.5)
+            assert r["timed_out"] and r["exit_code"] is None
+            assert "timeout_s" in await fails(c, "run_command", vm=vm, command="true", timeout_s=99999)
+            rs = await asyncio.gather(*(ok(c, "run_command", vm=vm, command=f"echo {i}") for i in range(8)))
+            assert [r["stdout"].strip() for r in rs] == [f"{i}" for i in range(8)]
+
+
+async def test_secrets_and_big_results(env):
+    async with Client(build(config.load(env / "vms.toml"))) as c:
+        await ok(c, "open_vm", vm="network")
+        assert (await ok(c, "run_command", vm="network", command=f"echo {TOKEN}"))["stdout"].strip() == "[redacted]"
+        (env / "conf").write_text(f"token={TOKEN}")
+        assert "not returned" in await fails(c, "pull_file", vm="network", path=str(env / "conf"))
+        r = await ok(c, "run_command", vm="network", command=py("print('y' * 300000)"))
+        assert r["truncated"] and len(r["stdout"]) < 101_000
+        (env / "big").write_bytes(b"x" * 300_000)
+        assert "too large" in await fails(c, "pull_file", vm="network", path=str(env / "big"))
+        await ok(c, "pull_file", vm="network", path=str(env / "big"), save_as="sub/big")
+        assert (env / "transfer/sub/big").stat().st_size == 300_000
+        await ok(c, "put_file", vm="network", path=str(env / "big2"), local_file="sub/big")
+        assert (env / "big2").stat().st_size == 300_000
+        for bad in ("../x", "/etc/passwd", "."):
+            assert "inside transfer_dir" in await fails(c, "put_file", vm="network", path="/x", local_file=bad)
+        assert "exactly one" in await fails(c, "put_file", vm="network", path="/x")
+
+
+async def test_open_and_close_errors(env, monkeypatch):
+    async with Client(build(config.load(env / "vms.toml"))) as c:
+        assert "Known:" in await fails(c, "open_vm", vm="nope")
+        assert "not open" in await fails(c, "close_vm", vm="network")
+        await ok(c, "open_vm", vm="network")
+        assert (await ok(c, "open_vm", vm="network"))["status"] == "already open"
+    monkeypatch.setenv("T", "wrong-token")
+    async with Client(build(config.load(env / "vms.toml"))) as c:
+        for vm in ALL[:3]:  # network, stream and shared folder
+            text = await fails(c, "open_vm", vm=vm)
+            assert "refused the token" in text and "wrong-token" not in text
+    if WINDOWS:
+        return
+    monkeypatch.setenv("GP", "wrong-password")
+    (env / "running").touch()  # else it would wait for the VM to boot
+    async with Client(build(config.load(env / "vms.toml"))) as c:
+        text = await fails(c, "open_vm", vm="vmware")
+        assert "[redacted]" in text and "wrong-password" not in text
+
+
+@posix
+@pytest.mark.parametrize("vm", ["vmware", "vbox", "proxmox", "kvm"])
+async def test_power(env, vm):
+    def running():
+        return Proxmox.running if vm == "proxmox" else (env / "running").exists()
+
+    async with Client(build(config.load(env / "vms.toml"))) as c:
+        assert (await ok(c, "open_vm", vm=vm))["started_vm"] and running()
+        assert (await ok(c, "close_vm", vm=vm))["shutdown_requested"] and not running()
+        # A VM that was already running stays running.
+        Proxmox.running = True
+        (env / "running").touch()
+        assert not (await ok(c, "open_vm", vm=vm))["started_vm"]
+        assert not (await ok(c, "close_vm", vm=vm))["shutdown_requested"] and running()
+
+
+@posix
+async def test_waits_for_a_booting_vm(env):
+    cfg = config.load(env / "vms.toml")
+    tries = []
+
+    class Slow:
+        one_at_a_time = False
+
+        def __init__(self, cfg, vm):
+            self.vm = vm
+
+        async def start(self):
+            tries.append(1)
+            if len(tries) < 3:
+                raise VmError("still booting")
+            from vmmcp.channels import NetworkChannel
+
+            return await NetworkChannel(cfg, cfg.vms["network"]).start()
+
+    m = Manager(cfg, make_channel=Slow, retry_delay=0)
+    assert (await m.open("vbox"))["started_vm"] and len(tries) == 3
+
+
+@posix
+async def test_shared_folder_refuses_a_planted_link(env, monkeypatch):
+    import stub_agent
+
+    def evil(src, dst):
+        os.symlink("/etc/passwd", dst)
+
+    monkeypatch.setattr(stub_agent.shutil, "copyfile", evil)
+    async with Client(build(config.load(env / "vms.toml"))) as c:
+        await ok(c, "open_vm", vm="shared")
+        text = await fails(c, "pull_file", vm="shared", path="/x")
+        assert "refused" in text and "root:" not in text
+    assert not os.listdir(env / "share")
+
+
+@posix
+async def test_stream_reconnects_and_early_refusal(env):
+    cfg = config.load(env / "vms.toml")
+    m = Manager(cfg)
+    await m.open("socket")
+    s = m.get("socket")
+    await s.client._transport.aclose()  # as if the VM restarted
+    assert (await s.exec("echo back", None, 5))["stdout"] == "back\n"
+    s.vm = dataclasses.replace(s.vm, token="bad")
+    with pytest.raises(VmError, match="refused the token"):
+        await s.put("/tmp/never", BINARY)
+    await m.disconnect_all()
+
+
+@posix
+async def test_vsock_endpoint(env, monkeypatch):
+    """Only the address handling: the connection itself goes to a Unix socket here."""
+    real, seen = frames._connect_socket, []
+
+    def fake(family, address):
+        seen.append((family, address))
+        return real(socket.AF_UNIX, str(env / "s.sock"))
+
+    monkeypatch.setattr(frames, "_connect_socket", fake)
+    text = (env / "vms.toml").read_text().replace(f'endpoint = "{env}/s.sock"', 'endpoint = "vsock:42:8765"')
+    (env / "vms.toml").write_text(text)
+    async with Client(build(config.load(env / "vms.toml"))) as c:
+        await ok(c, "open_vm", vm="socket")
+    assert seen == [(socket.AF_VSOCK, (42, 8765))]
+
+
+@pytest.mark.skipif(not WINDOWS, reason="named pipes exist only on Windows")
+async def test_windows_named_pipe():
+    """A pipe server like a hypervisor's COM port, answering one health request."""
+    name = rf"\\.\pipe\vmmcp-test-{os.getpid()}"
+
+    class Agent(asyncio.Protocol):
+        def connection_made(self, transport):
+            self.transport, self.decoder = transport, frames.Decoder()
+
+        def data_received(self, data):
+            self.decoder.buf += data
+            while f := self.decoder.next():
+                self.transport.write(frames.encode({"v": 1, "id": f[0]["id"], "status": 200, "seq": 0, "more": False}, b'{"status":"ok"}'))
+
+    [server] = await asyncio.get_running_loop().start_serving_pipe(Agent, name)
+    try:
+        vm = config.Vm("p", "hyperv", "p", "windows", "t", config.Channel("pipe", endpoint=name))
+        m = Manager(config.Config({"p": vm}))
+        assert (await m.open("p"))["status"] == "open"
+        await m.close("p")
+    finally:
+        server.close()
+
+
+def test_frame_vector_and_resync():
+    header = {"v": 1, "id": "01", "op": "health", "token": "t", "seq": 0, "more": False}
+    good = frames.encode(header)
+    assert good.hex() == (
+        "564d413100000040000000007b2276223a312c226964223a223031222c226f70"
+        "223a226865616c7468222c22746f6b656e223a2274222c22736571223a302c226d6f7265223a66616c73657d97502b10"
+    )
+    bad = bytearray(good)
+    bad[20] ^= 1
+    d = frames.Decoder()
+    out = []
+    for b in b"noise VMA" + bytes(bad) + b"VMA1\xff\xff\xff\xff\0\0\0\0" + good + good:
+        d.buf.append(b)
+        while f := d.next():
+            out.append(f)
+    assert out == [(header, b"")] * 2
+
+
+@pytest.mark.skipif(not os.environ.get("PWSH"), reason="set PWSH to a PowerShell 7 binary to run this")
+async def test_hyperv_scripts_with_mocked_cmdlets(env, monkeypatch):
+    """Runs the real scripts in PowerShell, with the Hyper-V cmdlets replaced. Not a real Hyper-V test."""
+    monkeypatch.setenv("DOTNET_SYSTEM_GLOBALIZATION_INVARIANT", "1")
+    mock = env / "mock.py"
+    mock.write_text(
+        "import os, sys\n"
+        "assert sys.argv[1:4] == ['-NoProfile', '-NonInteractive', '-Command']\n"
+        f"mocks = open({str(HERE / 'hyperv_mocks.ps1')!r}).read()\n"
+        "os.execv(os.environ['PWSH'], ['pwsh', *sys.argv[1:4], mocks + sys.argv[4]])\n"
+    )
+    ps = script(env / "powershell", mock)
+    text = (env / "vms.toml").read_text().replace("[server]", f'[server]\npowershell = "{ps}"')
+    text += (
+        '[vms.hv]\nplatform = "hyperv"\nguest_os = "windows"\ntoken_env = "T"\nref = "Dev \'Box\' $x"\n'
+        'start_on_open = true\non_close = "shutdown"\n[vms.hv.channel]\ntype = "guest_tools"\nusername = "guest"\n'
+        f'password_env = "GP"\nagent_path = "{env}/vm-agent"\nguest_temp_dir = "{env}/guest"\n'
+    )
+    (env / "vms.toml").write_text(text)
+    # The mock guest is Linux, so join guest paths with a slash.
+    from vmmcp import channels
+
+    monkeypatch.setattr(channels, "_guest_path", lambda vm, name: f"{env}/guest/{name}")
+    async with Client(build(config.load(env / "vms.toml"))) as c:
+        assert (await ok(c, "open_vm", vm="hv"))["started_vm"]
+        assert (await ok(c, "run_command", vm="hv", command="echo hi; exit 4"))["exit_code"] == 4
+        await ok(c, "put_file", vm="hv", path=str(env / "b"), content_base64=base64.b64encode(BINARY).decode())
+        assert (env / "b").read_bytes() == BINARY
+        assert (await ok(c, "close_vm", vm="hv"))["shutdown_requested"]
+    assert not os.listdir(env / "guest") and not (env / "running").exists()
+
+
+BASE = '[vms.a]\nplatform = "{p}"\nguest_os = "{g}"\ntoken = "secret-value"\n[vms.a.channel]\n{c}\n'
+
+
+@pytest.mark.parametrize(
+    "p, g, c, message",
+    [
+        ("xen", "linux", 'type = "pipe"', "platform must be"),
+        ("hyperv", "linux", 'type = "guest_tools"', "only reach Windows"),
+        ("vmware", "linux", 'type = "guest_tools"', "need username"),
+        ("vmware", "linux", 'type = "network"\nurl = "http://10.0.0.5:1"', "unencrypted"),
+        ("vmware", "linux", 'type = "pipe"', "endpoint is required"),
+        ("proxmox", "linux", 'type = "guest_tools"', "proxmox] table is required"),
+        ("vmware", "linux", 'type = "network"\nurll = "x"', "unknown setting urll"),
+    ],
+)
+def test_config_errors(tmp_path, p, g, c, message):
+    (tmp_path / "c.toml").write_text(BASE.format(p=p, g=g, c=c))
+    with pytest.raises(VmError) as e:
+        config.load(tmp_path / "c.toml")
+    assert message in str(e.value) and "secret-value" not in str(e.value)
+
+
+def test_config_never_prints_secrets(env):
+    assert TOKEN not in repr(config.load(env / "vms.toml")) and "guest-pw" not in repr(config.load(env / "vms.toml"))

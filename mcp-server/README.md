@@ -1,0 +1,105 @@
+# vmmcp: an MCP server for virtual machines
+
+Lets an LLM open a VM by name, run commands or code on it, and move files in and out. It talks
+to the small VM agent in each guest, on KVM/QEMU, Proxmox, Hyper-V, VMware Workstation or VirtualBox, over the network, a serial port or pipe, or the platform's guest tools.
+
+| Tool | What it does |
+|---|---|
+| `list_vms` | Names, platforms, and which are open |
+| `open_vm`, `close_vm` | Connect to and disconnect from a VM by name |
+| `run_command` | Shell command: exit code, stdout, stderr, timed_out, truncated |
+| `run_code` | Source code for an interpreter such as python3 or powershell |
+| `put_file`, `pull_file` | Copy a file in or out, checked by SHA-256. `executable` makes a program ready to run |
+
+## Set up
+
+1. Install the [VM agent](../vm-agent/README.md) in the guest and note its token.
+2. On the machine that will run this server (Python 3.11 or later):
+   `python -m venv .venv`, then `.venv/bin/pip install .`
+   (on Windows, `.venv\Scripts\pip install .`).
+3. Copy `vms.example.toml` to `vms.toml`, keep the entries you need, and check it:
+   `.venv/bin/vmmcp --config vms.toml --check`
+4. Add the server to your MCP client. For most clients:
+
+```json
+{
+  "mcpServers": {
+    "vms": {
+      "command": "/path/to/.venv/bin/vmmcp",
+      "args": ["--config", "/path/to/vms.toml"],
+      "env": {"WIN_DEV_TOKEN": "..."}
+    }
+  }
+}
+```
+
+## Running a program on a VM
+
+`open_vm` reports the guest's `os` and `arch`, which can differ from the host's. Send a program built for
+them with `put_file` and `executable = true`, then start it with `run_command`. A program of any size goes
+through `transfer_dir` with `local_file`, so that the LLM does not have to write it out as base64.
+
+## Which channel?
+
+| Channel | Good for | Limits | The server must run on |
+|---|---|---|---|
+| `network` | Everything; the fastest | Needs a network path to the VM | Anywhere |
+| `pipe` | Isolated VMs: serial port, named pipe, Unix socket or vsock | One call at a time; large files are slow on a serial port | The VM host (or anywhere, with `tcp:`) |
+| `guest_tools` | No network and no serial port | About a second or more per call | The VM host; for Proxmox and libvirt, anywhere |
+
+- **KVM/QEMU** means guests that libvirt manages. `libvirt_uri` can name another host, such as
+  `qemu+ssh://me@host/system`. A virtio-serial port is much faster than an emulated serial port. Some
+  distributions switch off the guest agent's exec and file calls, which guest tools need.
+- **Hyper-V** guest tools (PowerShell Direct) reach Windows guests only, and need a Hyper-V
+  administrator. For Linux guests use a pipe or the network.
+- **VMware** means Workstation or Fusion. `vmrun` takes the guest password on its command line, so
+  other users of the host can see it while a call runs.
+- **Proxmox** guest tools need VE 8 or later, the guest agent enabled, and an API token that may use
+  the guest agent. An answer can be at most 16 MiB, so about 12 MB of file.
+- **Pipes**: no login console may use the same serial port in the guest.
+- **Shared folder** is only a faster road for put and pull. Files pass through it under a temporary
+  name and are deleted.
+
+## Starting and stopping VMs
+
+By default `open_vm` and `close_vm` only connect and disconnect, and opening a VM that is off fails.
+To change that for one VM, add these lines to its `[vms.NAME]` table:
+
+```toml
+start_on_open = true     # start the VM if it is off, and wait for its agent
+on_close = "shutdown"    # shut it down on close, but only if open_vm started it
+```
+
+With `channel.type = "network"` or `"pipe"` on Proxmox, this also needs the `[vms.NAME.proxmox]` table.
+
+## Safety
+
+- The LLM can run anything the agent's user can. Give the agent a limited user where you can. Through
+  guest tools, commands run as the guest tool's account instead, which is root for the QEMU guest agent.
+- Tokens and passwords are kept out of tool results, errors and logs. If a command prints one, it is
+  replaced with `[redacted]`. An encoded or split-up token would not be caught.
+- Every tool refuses a VM that is not open. Files on this machine are off limits except `transfer_dir`.
+
+## Defaults
+
+1. Power is opt-in per VM, as described above.
+2. If the MCP client goes away without closing, connections drop and VMs keep running.
+3. Commands run in `/bin/sh` on Linux and `cmd.exe` on Windows.
+4. Results over 100,000 characters are cut in the middle, and pulled files over 256 KB must go to
+   `transfer_dir`. Both are settings.
+
+## What has been tested
+
+| | With a real guest | Imitated only |
+|---|---|---|
+| KVM/QEMU | Network, serial, virtio-serial, guest tools, shared folder, vsock, compiled programs, start and stop, power cut, agent crash, ARM64 guest | |
+| Proxmox, VMware, VirtualBox, Hyper-V | | Guest tools, start and stop |
+
+The real guests ran under QEMU's emulation, without KVM acceleration. The server has not run on Windows,
+so named pipes are untested. `CLAUDE.md` lists the test commands and what to do next on Windows.
+
+## Extending
+
+`providers.py` starts and stops VMs and `channels.py` carries requests. Each has a small interface and a
+table at the bottom to add to. The protocol with the agent is in
+[`../protocol/PROTOCOL.md`](../protocol/PROTOCOL.md).

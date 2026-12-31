@@ -1,0 +1,66 @@
+# vmmcp: notes for Claude Code
+
+An MCP server that lets an LLM work on virtual machines through an agent in each guest. The agent is a
+separate Go program in `../vm-agent`. `../protocol/PROTOCOL.md` is the only spec between the two: change
+it first, then both sides. Paths and commands below are relative to this folder.
+
+## Map
+
+| File | Job |
+|---|---|
+| `vmmcp/server.py` | MCP tools. No platform knowledge |
+| `vmmcp/sessions.py` | Which VMs are open; the operations; shared folder |
+| `vmmcp/channels.py` | How a request reaches the agent: network, pipe, guest tools |
+| `vmmcp/frames.py` | Stream frames, and opening pipes, sockets and vsock (`connect`) |
+| `vmmcp/providers.py` | Start, stop and state of a VM, per platform |
+| `vmmcp/libvirt.py`, `proxmox.py` | The calls those two platforms need |
+| `vmmcp/config.py` | The TOML file. Rejects unknown settings |
+
+## Rules
+
+- A command must never run twice. Retry only what was never sent, or `health`.
+- Tokens and passwords never go into results, errors, logs or a public process list. Pass values to
+  scripts through the environment or stdin, never by building script text.
+- Raise `VmError` for failures the LLM should read. Anything else reaches it as a bare "Error executing tool".
+- The guest is not trusted: see `_read_plain` for the shared folder.
+- Never assume that the guest has the host's OS or processor.
+- Temporary files are always deleted, on failure too.
+
+## Tests
+
+| Tier | Command | Needs |
+|---|---|---|
+| Unit | `pytest tests/test_vmmcp.py` | Nothing. Stub agent, imitated platform tools |
+| Real agent | `VM_AGENT=/path/to/vm-agent pytest tests/test_real_agent.py` | The agent's Linux binary |
+| Hyper-V scripts | `PWSH=/path/to/pwsh pytest -k hyperv` | PowerShell 7 on Linux; cmdlets are mocked |
+| Real guest | `VMMCP_E2E=DIR AGENT_DIR=DIR pytest tests/e2e` | Root, libvirt, QEMU. See `tests/e2e/conftest.py` |
+
+For the last one, first run `tests/e2e/build_guest.sh DIR` and `tests/e2e/build_arm64.sh DIR AGENT_DIR`.
+`AGENT_DIR` is the full path of `../vm-agent`, after its `build.sh` has filled `dist/`.
+`test_guest.py` takes about 3 minutes. `test_vsock.py` runs a guest inside a guest and takes about 11
+minutes without KVM, so run it only after changing `frames.py` or the agent's stream code.
+
+On Windows the unit tests run a smaller set, plus a named pipe test that runs only there. **None of this
+has run on Windows yet**, so the first job there is `pytest tests/test_vmmcp.py`, fixing what fails.
+
+## Next: Hyper-V, VirtualBox and VMware Workstation on Windows
+
+Code for all three exists in `providers.py` and `channels.py`, written from documentation and tested only
+against imitations. For each platform, in this order:
+
+1. `network` channel with a guest that has the agent. This should need no changes.
+2. `start_on_open` and `on_close`: does `is_running` read the real output correctly?
+3. `pipe` channel on a virtual COM port.
+   - Hyper-V: `Set-VMComPort NAME 2 \\.\pipe\NAME`. Opening the pipe needs an elevated process.
+   - VirtualBox: `VBoxManage modifyvm NAME --uart2 0x2F8 3 --uart-mode2 server \\.\pipe\NAME`.
+   - VMware: a serial port in the .vmx with `fileType = "pipe"` and `pipe.endPoint = "server"`.
+4. `guest_tools` channel. Most likely to need fixing:
+   - VirtualBox: whether `guestcontrol run` without `--exe` passes the arguments correctly, and what exit
+     code it returns.
+   - VMware: `vmrun` paths with spaces, and the guest password on the command line (known weakness).
+   - Hyper-V: Windows PowerShell 5.1, not 7, runs the script.
+5. Then copy `tests/e2e` for that platform. `test_guest.py` only depends on the config file, so a new
+   fixture that boots a guest and writes `vms.toml` reuses most of it.
+
+Hyper-V sockets are not written. They belong beside `vsock:` in `frames.connect`: Python 3.12 has
+`socket.AF_HYPERV` on Windows. The agent needs the matching listener.

@@ -51,6 +51,12 @@ The agent starts as a limited account (`vm-agent` on Linux, LocalService on Wind
 `--full-control` or `-FullControl` to run it as root or LocalSystem, which the LLM needs in order to
 install software or change system settings.
 
+On Windows, the service's desktop is invisible: nothing it starts is ever seen. `-Desktop` adds a
+helper that the service starts in a signed-in user's session, as that user, so the LLM can open a
+program on their screen and close it again (`session` and `detach` on exec, `close_program`). It lets
+whoever holds the token act as anyone who signs in, so it is off unless asked for. See
+`../protocol/PROTOCOL.md`, "Desktop helper".
+
 Then give the host two files, over a channel you trust:
 
 | | Linux | Windows |

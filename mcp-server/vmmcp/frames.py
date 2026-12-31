@@ -32,6 +32,8 @@ OPS = {
     ("PUT", "/files"): "put",
     ("GET", "/files"): "get",
     ("POST", "/files/copy"): "copy",
+    ("GET", "/desktop"): "desktop",
+    ("POST", "/desktop/close"): "close",
 }
 
 

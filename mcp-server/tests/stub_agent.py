@@ -32,9 +32,21 @@ def operate(op, token, path, body, executable=False):
         return _j(401, {"error": "bad token"})
     try:
         if op == "health":
-            return _j(200, {"status": "ok", "os": "linux", "version": "stub"})
+            return _j(200, {"status": "ok", "os": "linux", "version": "stub", "desktop": True})
+        if op == "desktop":  # an imitation helper with one program open, in session 2
+            program = {"handle": "2-1", "pid": 4321, "command": f"notepad {TOKEN}.txt", "windows": [f"notepad.exe: {TOKEN}.txt - Notepad"]}
+            return _j(200, {"sessions": [{"id": 2, "user": "VM\\alice", "state": "active", "helper": True, "programs": [program]}]})
+        if op == "close":
+            q = json.loads(body)
+            if q["handle"] not in (None, "2-1"):
+                return _j(404, {"error": f"no such program: {q['handle']}"})
+            return _j(200, {"programs": [{"handle": "2-1", "how": "killed" if q["grace_s"] == 0 else "exited", "exit_code": 0, "windows": []}]})
         if op == "exec":
             q = json.loads(body)
+            if q.get("detach"):
+                assert q.get("session") is not None
+                return _j(200, {"exit_code": None, "stdout": "", "stderr": "", "timed_out": False, "truncated": False,
+                                "handle": "2-1", "pid": 4321, "windows": [f"notepad.exe: {TOKEN}.txt - Notepad"]})  # fmt: skip
             argv, tmp = q["command"], None  # a string: the default shell, sh or cmd.exe
             if q.get("interpreter"):
                 fd, tmp = tempfile.mkstemp()

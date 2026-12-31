@@ -6,6 +6,8 @@
 .EXAMPLE
   .\install.ps1 -Serial COM2
 .EXAMPLE
+  .\install.ps1 -Serial COM2 -Desktop
+.EXAMPLE
   .\install.ps1 -Uninstall
 #>
 [CmdletBinding()]
@@ -15,6 +17,7 @@ param(
   [string]$AllowFrom,    # host address to let through Windows Firewall
   [switch]$FullControl,  # run as LocalSystem; a new install defaults to the limited LocalService
   [switch]$NoTls,        # plain HTTP: the token crosses the network in the clear
+  [switch]$Desktop,      # let the agent run programs on a signed-in user's desktop, as that user
   [switch]$Uninstall
 )
 $ErrorActionPreference = 'Stop'
@@ -40,10 +43,35 @@ function Sync-Install {
   }
 }
 
+# The desktop helper's task. See protocol/PROTOCOL.md, "Desktop helper".
+$helperTask = 'vmmcp-desktop-helper'
+$tasks = New-Object -ComObject Schedule.Service
+$tasks.Connect()
+$taskRoot = $tasks.GetFolder('\')
+function Test-HelperTask { try { [void]$taskRoot.GetTask($helperTask); $true } catch { $false } }
+
+function Register-HelperTask {
+  $def = $tasks.NewTask(0)
+  $def.RegistrationInfo.Description = 'Runs programs on the signed-in user''s desktop for the vm-agent service, which starts it in one session at a time.'
+  # Whoever is signed in, as themselves and without elevation. The name of S-1-5-32-545 depends on the language.
+  $def.Principal.GroupId = ([Security.Principal.SecurityIdentifier]'S-1-5-32-545').Translate([Security.Principal.NTAccount]).Value
+  $def.Principal.RunLevel = 0
+  $def.Settings.MultipleInstances = 0  # parallel: "ignore new" would apply to every session at once
+  $def.Settings.ExecutionTimeLimit = 'PT0S'
+  $def.Settings.DisallowStartIfOnBatteries = $false
+  $def.Settings.StopIfGoingOnBatteries = $false
+  $a = $def.Actions.Create(0)
+  $a.Path = $exe
+  $a.Arguments = 'desktop-helper'
+  # Administrators and SYSTEM own it; LocalService may read, run and end it, nothing more.
+  [void]$taskRoot.RegisterTaskDefinition($helperTask, $def, 6, $null, $null, 4, 'D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;GRGX;;;LS)')
+}
+
 $svc = Get-Service $name -ErrorAction SilentlyContinue
 if ($svc -and $svc.Status -ne 'Stopped') { Stop-Service $name -Force }
 
 if ($Uninstall) {
+  if (Test-HelperTask) { $taskRoot.DeleteTask($helperTask, 0) }
   if ($svc) { Invoke-Checked sc.exe @('delete', $name) }
   Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue | Remove-NetFirewallRule
   if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
@@ -79,6 +107,7 @@ Invoke-Checked $exe @('check', '-config', $cfg)
 
 $conf = Get-Content $cfg -Raw | ConvertFrom-Json
 if (-not $conf.listen -and -not $conf.serial) {
+  if ($Desktop) { Write-Warning '-Desktop was ignored: the desktop helper works through the service, which needs -Listen or -Serial.' }
   Sync-Install
   Write-Host "Installed for guest tools only: $exe oneshot. No service is running."
   return
@@ -106,6 +135,13 @@ if ($conf.listen -and $AllowFrom) {
 } elseif ($conf.listen) {
   Write-Host 'Windows Firewall was not changed. Use -AllowFrom HOST-IP to let the host in.'
 }
+if ($Desktop) {
+  Register-HelperTask
+  Write-Warning ('Desktop helper on: whoever holds the agent''s token can now run programs as any user who signs in, ' +
+    'on their screen. The built-in Administrator has no UAC filtering, so in that account they run with full rights. ' +
+    'Remove it with -Uninstall, or delete the task \' + $helperTask + '.')
+}
 Start-Service $name
 Sync-Install
 Write-Host "Installed and started as $account. Log: $logs\vm-agent.log"
+if (Test-HelperTask) { Write-Host "Desktop helper: task \$helperTask" }

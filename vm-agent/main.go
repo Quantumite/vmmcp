@@ -38,6 +38,9 @@ const usage = `vm-agent: run commands and move files on this machine for an auth
   vm-agent run   -config FILE    run the agent
   vm-agent oneshot -in REQ -out RESP [-rm-in] [-b64]
                  answer one HTTP request held in a file, for guest tools
+  vm-agent desktop-helper
+                 Windows: run programs on a signed-in user's desktop for the service;
+                 started by the task that install.ps1 -Desktop registers
   vm-agent version
 
 -config defaults to /etc/vm-agent/config.json, or %ProgramData%\vm-agent\config.json.
@@ -83,6 +86,8 @@ func main() {
 			return
 		}
 		err = runService(func(ctx context.Context) error { return run(ctx, cfg) })
+	case "desktop-helper":
+		err = runDesktopHelper()
 	case "version":
 		fmt.Println("vm-agent", version)
 	default:
@@ -130,6 +135,7 @@ func run(ctx context.Context, cfg *Config) error {
 	defer wg.Wait()
 	defer cancel()
 
+	a.desktop = startDesktop(ctx, a, &wg)
 	failed := make(chan error, 1)
 	if cfg.Listen != "" {
 		srv := &http.Server{

@@ -238,7 +238,9 @@ func (c *streamConn) handle(ctx context.Context, f *frame) {
 		c.mu.Lock()
 		c.cur = r
 		c.mu.Unlock()
-		if !c.a.authorized(h.Token) {
+		// The helper's pipe has no token: the pipe's access list and the checks
+		// at connection time stand for it (see helper_windows.go).
+		if c.a.helper == nil && !c.a.authorized(h.Token) {
 			r.idle.Stop()
 			pr.Close()
 			err := errf(401, "bad token")
@@ -280,6 +282,10 @@ func (c *streamConn) handle(ctx context.Context, f *frame) {
 
 func (c *streamConn) run(r *streamReq, h frameHeader, body *io.PipeReader) {
 	op, path := h.Op, h.Path
+	if hs := c.a.helper; hs != nil {
+		hs.activity(true)
+		defer hs.activity(false) // deferred first, so it runs after the response
+	}
 	start, attrs, status := time.Now(), []any(nil), 200
 	defer func() { c.a.logRequest("stream", c.name, op, status, start, attrs) }()
 	defer body.Close()
@@ -290,6 +296,15 @@ func (c *streamConn) run(r *streamReq, h frameHeader, body *io.PipeReader) {
 	case "health":
 		if _, err = io.Copy(io.Discard, body); err == nil {
 			v = json.RawMessage(c.a.health())
+		}
+	case "desktop":
+		if _, err = io.Copy(io.Discard, body); err == nil {
+			v, err = c.a.desktopOp(r.ctx)
+		}
+	case "close":
+		var b []byte
+		if b, err = io.ReadAll(io.LimitReader(body, maxJSONBody)); err == nil {
+			v, err = c.a.closeOp(r.ctx, b)
 		}
 	case "exec", "copy":
 		var b []byte

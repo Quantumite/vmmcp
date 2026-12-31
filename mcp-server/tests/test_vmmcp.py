@@ -146,7 +146,7 @@ async def test_real_client_over_stdio_and_no_token_in_logs(env):
 
     async with Client(stdio_client(params, errlog=log)) as c:
         names = {t.name for t in (await c.list_tools()).tools}
-        assert names == {"list_vms", "open_vm", "close_vm", "run_command", "run_code", "put_file", "pull_file"}
+        assert names == {"list_vms", "open_vm", "close_vm", "run_command", "run_code", "put_file", "pull_file", "list_desktop", "close_program"}
         await ok(c, "open_vm", vm="network")
         assert (await ok(c, "run_command", vm="network", command="echo hi"))["stdout"].strip() == "hi"
         await ok(c, "put_file", vm="network", path=str(env / "x"), content="héllo")
@@ -167,6 +167,37 @@ async def test_timeout_limits_and_concurrency(env):
             assert "timeout_s" in await fails(c, "run_command", vm=vm, command="true", timeout_s=99999)
             rs = await asyncio.gather(*(ok(c, "run_command", vm=vm, command=f"echo {i}") for i in range(8)))
             assert [r["stdout"].strip() for r in rs] == [f"{i}" for i in range(8)]
+
+
+async def test_desktop_tools(env):
+    manager = Manager(config.load(env / "vms.toml"))
+    async with Client(build(manager.cfg, manager)) as c:
+        for vm in ("network", "noisy"):
+            r = await ok(c, "open_vm", vm=vm)
+            assert r["agent"]["desktop"] is True
+            r = await ok(c, "run_command", vm=vm, command="notepad", session="desktop", detach=True)
+            assert (r["handle"], r["pid"], r["exit_code"]) == ("2-1", 4321, None)
+            assert r["windows"] == ["notepad.exe: [redacted].txt - Notepad"]
+            r = await ok(c, "run_command", vm=vm, command="echo hi", session=2)
+            assert r["stdout"].strip() == "hi" and "handle" not in r
+            r = await ok(c, "list_desktop", vm=vm)
+            (s,) = r["sessions"]
+            assert (s["id"], s["user"], s["state"], s["helper"]) == (2, "VM\\alice", "active", True)
+            assert s["programs"][0]["command"] == "notepad [redacted].txt"
+            r = await ok(c, "close_program", vm=vm, handle="2-1", grace_s=0)
+            assert r["programs"] == [{"handle": "2-1", "how": "killed", "exit_code": 0, "windows": []}]
+            assert (await ok(c, "close_program", vm=vm, handle="all"))["programs"][0]["how"] == "exited"
+            assert "404" in await fails(c, "close_program", vm=vm, handle="9-9")
+            assert "grace_s" in await fails(c, "close_program", vm=vm, handle="all", grace_s=61)
+            assert "detach needs" in await fails(c, "run_command", vm=vm, command="notepad", detach=True)
+            assert "session must be" in await fails(c, "run_command", vm=vm, command="x", session="console")
+            assert "session must be" in await fails(c, "run_command", vm=vm, command="x", session=0)
+            # An agent without a helper would ignore session and run the command where nobody sees it.
+            manager.get(vm).desktop = False
+            assert "no desktop helper" in await fails(c, "run_command", vm=vm, command="notepad", session="desktop")
+            assert "no desktop helper" in await fails(c, "list_desktop", vm=vm)
+            r = await ok(c, "run_command", vm=vm, command="echo plain", session="service")
+            assert r["stdout"].strip() == "plain"
 
 
 async def test_secrets_and_big_results(env):

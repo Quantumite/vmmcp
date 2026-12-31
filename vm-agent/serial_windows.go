@@ -13,9 +13,10 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// serialPort uses overlapped I/O, because a plain COM handle runs reads and
-// writes one after the other and a waiting read would block every write.
-type serialPort struct {
+// handleConn is a serial port or a named pipe. It uses overlapped I/O, because
+// a plain handle runs reads and writes one after the other and a waiting read
+// would block every write.
+type handleConn struct {
 	h      windows.Handle
 	closed atomic.Bool
 	users  sync.RWMutex
@@ -41,15 +42,33 @@ func (windowsPlatform) OpenSerial(name string, baud int) (io.ReadWriteCloser, er
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: name, Err: err}
 	}
-	p := &serialPort{h: h, rd: &overlapped{}, wr: &overlapped{}}
+	p, err := newHandleConn(h)
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: name, Err: err}
+	}
 	if err := p.configure(baud); err != nil {
-		windows.CloseHandle(h)
+		p.Close()
 		return nil, &os.PathError{Op: "configure", Path: name, Err: err}
 	}
 	return p, nil
 }
 
-func (p *serialPort) configure(baud int) error {
+// newHandleConn takes over h, opened with FILE_FLAG_OVERLAPPED, and closes it
+// if it fails.
+func newHandleConn(h windows.Handle) (*handleConn, error) {
+	p := &handleConn{h: h, rd: &overlapped{}, wr: &overlapped{}}
+	for _, o := range []*overlapped{p.rd, p.wr} {
+		ev, err := windows.CreateEvent(nil, 1, 0, nil)
+		if err != nil {
+			p.Close()
+			return nil, err
+		}
+		o.ov.HEvent = ev
+	}
+	return p, nil
+}
+
+func (p *handleConn) configure(baud int) error {
 	var dcb windows.DCB
 	dcb.DCBlength = 28
 	if err := windows.GetCommState(p.h, &dcb); err != nil {
@@ -76,17 +95,10 @@ func (p *serialPort) configure(baud int) error {
 	}); err != nil {
 		return err
 	}
-	for _, o := range []*overlapped{p.rd, p.wr} {
-		ev, err := windows.CreateEvent(nil, 1, 0, nil)
-		if err != nil {
-			return err
-		}
-		o.ov.HEvent = ev
-	}
 	return nil
 }
 
-func (p *serialPort) wait(o *overlapped, err error) (int, error) {
+func (p *handleConn) wait(o *overlapped, err error) (int, error) {
 	if errors.Is(err, windows.ERROR_IO_PENDING) {
 		err = windows.GetOverlappedResult(p.h, &o.ov, &o.n, true)
 	}
@@ -96,7 +108,7 @@ func (p *serialPort) wait(o *overlapped, err error) (int, error) {
 	return int(o.n), err
 }
 
-func (p *serialPort) Read(b []byte) (int, error) {
+func (p *handleConn) Read(b []byte) (int, error) {
 	p.users.RLock()
 	defer p.users.RUnlock()
 	for !p.closed.Load() {
@@ -109,7 +121,7 @@ func (p *serialPort) Read(b []byte) (int, error) {
 	return 0, os.ErrClosed
 }
 
-func (p *serialPort) Write(b []byte) (int, error) {
+func (p *handleConn) Write(b []byte) (int, error) {
 	p.users.RLock()
 	defer p.users.RUnlock()
 	sent := 0
@@ -131,7 +143,7 @@ func (p *serialPort) Write(b []byte) (int, error) {
 	return sent, nil
 }
 
-func (p *serialPort) Close() error {
+func (p *handleConn) Close() error {
 	if p.closed.Swap(true) {
 		return nil
 	}

@@ -7,7 +7,9 @@ config file.
 
 ## [Unreleased]
 
-The first release, 0.1.0.
+## [0.1.0] - 2026-12-31
+
+The first release.
 
 ### Added
 
@@ -25,4 +27,5 @@ The first release, 0.1.0.
 - Releases with ready-made agent binaries, checksums and build provenance attestations, and the server
   on PyPI.
 
-[Unreleased]: https://github.com/Quantumite/vmmcp/commits/main
+[Unreleased]: https://github.com/Quantumite/vmmcp/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/Quantumite/vmmcp/releases/tag/v0.1.0

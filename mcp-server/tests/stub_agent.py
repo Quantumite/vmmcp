@@ -88,7 +88,7 @@ class Http(BaseHTTPRequestHandler):
 
     do_GET = do_POST = do_PUT = _do
 
-    def log_message(self, *_):
+    def log_message(self, format, *args):
         pass
 
 

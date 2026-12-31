@@ -21,7 +21,7 @@ from .errors import VmError
 MAGIC = b"VMA1"
 MAX_HEADER = 16 * 1024
 MAX_BODY = 64 * 1024
-ACK_TIMEOUT = 10
+ACK_TIMEOUT: float = 10
 STALL = 2
 RECONNECT = 3
 WRITE = 16 * 1024  # some vsock drivers lose larger writes
@@ -116,11 +116,12 @@ async def connect(endpoint: str) -> tuple[asyncio.StreamReader, asyncio.StreamWr
         # Only the default Windows event loop has this call. Hyper-V, VMware and VirtualBox create
         # the pipe, so this side is the pipe's client.
         loop = asyncio.get_running_loop()
-        if not hasattr(loop, "create_pipe_connection"):
+        create_pipe_connection = getattr(loop, "create_pipe_connection", None)
+        if create_pipe_connection is None:
             raise VmError("named pipes only work when this server runs on Windows")
         reader = asyncio.StreamReader()
         protocol = asyncio.StreamReaderProtocol(reader)
-        transport, _ = await loop.create_pipe_connection(lambda: protocol, endpoint)
+        transport, _ = await create_pipe_connection(lambda: protocol, endpoint)
         return reader, asyncio.StreamWriter(transport, protocol, reader, loop)
     if not hasattr(asyncio, "open_unix_connection"):
         raise VmError(r"on Windows the endpoint must be \\.\pipe\NAME or tcp:HOST:PORT")

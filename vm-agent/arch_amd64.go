@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-type amd64Arch struct{ portableArch }
+type amd64Arch struct{ portableArch } //nolint:unused // defaults for methods amd64 does not override
 
 var hostArch Arch = amd64Arch{}
 

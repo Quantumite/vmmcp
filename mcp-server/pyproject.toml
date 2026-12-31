@@ -33,8 +33,9 @@ Repository = "https://github.com/Quantumite/vmmcp"
 Issues = "https://github.com/Quantumite/vmmcp/issues"
 Releases = "https://github.com/Quantumite/vmmcp/releases"
 
-[project.optional-dependencies]
-test = ["pytest>=8", "pytest-asyncio>=0.24"]
+[dependency-groups]
+# uv installs these by default: uv run pytest, uv run ruff check, uv run ty check.
+dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.17.8", "ty>=1.5.0"]
 
 [project.scripts]
 vmmcp = "vmmcp.server:main"
@@ -55,5 +56,16 @@ asyncio_default_test_loop_scope = "function"
 [tool.ruff]
 target-version = "py311"
 
+[tool.ty.environment]
+# The server runs on Linux, Windows and macOS: check every platform's branches, not only this one's.
+python-platform = "all"
+
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F", "I"]
+# The defaults, import order, bugbear, bandit (security) and async rules.
+select = ["E4", "E7", "E9", "F", "I", "B", "S", "ASYNC"]
+# Operations take a timeout because the agent enforces it, not the asyncio caller.
+ignore = ["ASYNC109"]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests run subprocesses, use asserts, fixed temporary paths and made-up tokens on purpose.
+"tests/**" = ["S", "ASYNC"]

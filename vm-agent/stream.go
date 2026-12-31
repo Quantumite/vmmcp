@@ -49,8 +49,8 @@ func encodeFrame(h frameHeader, body []byte) []byte {
 	hb, _ := json.Marshal(h)
 	b := make([]byte, 0, 16+len(hb)+len(body))
 	b = append(b, frameMagic...)
-	b = binary.BigEndian.AppendUint32(b, uint32(len(hb)))
-	b = binary.BigEndian.AppendUint32(b, uint32(len(body)))
+	b = binary.BigEndian.AppendUint32(b, uint32(len(hb)))   //nolint:gosec // a header is a few hundred bytes
+	b = binary.BigEndian.AppendUint32(b, uint32(len(body))) //nolint:gosec // callers send at most maxBodyLen
 	b = append(b, hb...)
 	b = append(b, body...)
 	return binary.BigEndian.AppendUint32(b, crc32.ChecksumIEEE(b[4:]))
@@ -233,7 +233,7 @@ func (c *streamConn) handle(ctx context.Context, f *frame) {
 			pr.Close()
 			err := errf(401, "bad token")
 			c.a.logRequest("stream", c.name, "unauthorized", 401, time.Now(), nil)
-			c.respond(r, 401, bytes.NewReader(errBody(err)))
+			_, _ = c.respond(r, 401, bytes.NewReader(errBody(err))) // logged above; the host may have gone
 			return
 		}
 		c.wg.Add(1)
@@ -261,7 +261,7 @@ func (c *streamConn) handle(ctx context.Context, f *frame) {
 		return
 	}
 	if more {
-		c.send(r, frameHeader{Ack: h.Seq}, nil)
+		_ = c.send(r, frameHeader{Ack: h.Seq}, nil) // fails only if the request was abandoned
 	} else {
 		r.idle.Stop()
 		r.body.Close()

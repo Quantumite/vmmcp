@@ -19,7 +19,7 @@ from vmmcp import config
 from vmmcp.libvirt import Virsh
 
 HERE = Path(__file__).parent
-ROOT, AGENT_DIR = os.environ.get("VMMCP_E2E"), os.environ.get("AGENT_DIR")
+ROOT, AGENT_DIR = os.environ.get("VMMCP_E2E", ""), os.environ.get("AGENT_DIR", "")
 NAME, IP = "vmmcp-e2e", "192.168.122.50"
 READY = bool(ROOT and AGENT_DIR)
 

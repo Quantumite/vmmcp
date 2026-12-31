@@ -46,13 +46,13 @@ func (windowsPlatform) Start(cmd *exec.Cmd, _ string) (ProcTree, error) {
 		return nil, err
 	}
 	fail := func(err error) (ProcTree, error) {
-		cmd.Process.Kill()
-		go cmd.Wait()
+		_ = cmd.Process.Kill()
+		go func() { _ = cmd.Wait() }()
 		windows.CloseHandle(job)
 		return nil, err
 	}
 	h, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE|windows.PROCESS_SUSPEND_RESUME,
-		false, uint32(cmd.Process.Pid))
+		false, uint32(cmd.Process.Pid)) //nolint:gosec // Windows process IDs are 32-bit
 	if err != nil {
 		return fail(err)
 	}
@@ -61,12 +61,12 @@ func (windowsPlatform) Start(cmd *exec.Cmd, _ string) (ProcTree, error) {
 		return fail(err)
 	}
 	if st, _, _ := ntResumeProcess.Call(uintptr(h)); st != 0 {
-		return fail(windows.NTStatus(st))
+		return fail(windows.NTStatus(st)) //nolint:gosec // an NTSTATUS is 32-bit
 	}
 	return &procTree{job}, nil
 }
 
-func (t *procTree) Kill()  { windows.TerminateJobObject(t.job, 1) }
+func (t *procTree) Kill()  { _ = windows.TerminateJobObject(t.job, 1) } // it may have ended already
 func (t *procTree) Close() { windows.CloseHandle(t.job) }
 
 func (windowsPlatform) ExitCode(s *os.ProcessState) int { return s.ExitCode() }

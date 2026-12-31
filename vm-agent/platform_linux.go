@@ -39,9 +39,9 @@ func (t *procTree) Kill() {
 	// something forked in between.
 	for range 20 {
 		pids := t.members()
-		syscall.Kill(-t.pid, syscall.SIGKILL)
+		_ = syscall.Kill(-t.pid, syscall.SIGKILL) // some may have exited already
 		for _, p := range pids {
-			syscall.Kill(p, syscall.SIGKILL)
+			_ = syscall.Kill(p, syscall.SIGKILL)
 		}
 		if len(pids) == 0 {
 			return
@@ -109,7 +109,7 @@ func (linuxPlatform) ExitCode(s *os.ProcessState) int {
 // keepOwner stops a put by root from taking over another user's file.
 func (linuxPlatform) KeepOwner(path string, old fs.FileInfo) {
 	if st, ok := old.Sys().(*syscall.Stat_t); ok {
-		os.Chown(path, int(st.Uid), int(st.Gid))
+		_ = os.Chown(path, int(st.Uid), int(st.Gid)) // only root can, and only root needs to
 	}
 }
 

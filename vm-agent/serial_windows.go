@@ -2,12 +2,13 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io"
+	"math"
 	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 
 	"golang.org/x/sys/windows"
 )
@@ -54,6 +55,9 @@ func (p *serialPort) configure(baud int) error {
 	if err := windows.GetCommState(p.h, &dcb); err != nil {
 		return err
 	}
+	if baud <= 0 || int64(baud) > math.MaxUint32 {
+		return fmt.Errorf("unsupported serial_baud %d", baud)
+	}
 	dcb.BaudRate = uint32(baud)
 	dcb.Flags = 1 | 1<<4 | 1<<12 // binary, DTR on, RTS on; no parity check or flow control
 	dcb.ByteSize, dcb.Parity, dcb.StopBits = 8, 0, 0
@@ -82,7 +86,7 @@ func (p *serialPort) wait(o *overlapped, err error) (int, error) {
 	if errors.Is(err, windows.ERROR_IO_PENDING) {
 		err = windows.GetOverlappedResult(p.h, &o.ov, &o.n, true)
 	}
-	if errors.Is(err, syscall.Errno(windows.WAIT_TIMEOUT)) {
+	if errors.Is(err, windows.WAIT_TIMEOUT) {
 		err = nil // Wine reports an elapsed timeout as an error, Windows as success
 	}
 	return int(o.n), err
@@ -127,7 +131,7 @@ func (p *serialPort) Close() error {
 	if p.closed.Swap(true) {
 		return nil
 	}
-	windows.CancelIoEx(p.h, nil)
+	_ = windows.CancelIoEx(p.h, nil) // wakes a blocked read; fails if none is waiting
 	p.users.Lock()
 	defer p.users.Unlock()
 	windows.CloseHandle(p.rd.ov.HEvent)

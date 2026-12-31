@@ -1,0 +1,38 @@
+version: "2"
+
+linters:
+  # errcheck, govet, ineffassign, staticcheck and unused, plus the ones below.
+  default: standard
+  enable:
+    - bodyclose
+    - errorlint
+    - gosec
+    - misspell
+    - nilerr
+    - unconvert
+  settings:
+    errcheck:
+      exclude-functions:
+        - golang.org/x/sys/windows.CloseHandle # best-effort cleanup, like Close
+    gosec:
+      excludes:
+        # Running the commands and opening the files that the authenticated caller names is this
+        # program's whole job.
+        - G204 # subprocess launched with a variable
+        - G304 # file path from a variable
+        - G702 # the same, found by taint analysis
+        - G703
+        - G104 # unchecked errors: errcheck reports these, with the exclusions below
+
+  exclusions:
+    presets:
+      # Unchecked Close, Flush, os.Remove, os.Setenv and printing: best-effort cleanup.
+      - std-error-handling
+    rules:
+      # Tests ignore errors in setup and run what they are told to.
+      - path: _test\.go
+        linters: [bodyclose, errcheck, gosec]
+
+formatters:
+  enable:
+    - gofmt

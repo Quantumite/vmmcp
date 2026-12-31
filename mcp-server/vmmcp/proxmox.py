@@ -15,7 +15,7 @@ from .errors import VmError
 class ProxmoxApi:
     def __init__(self, vm: Vm):
         p = vm.proxmox
-        assert p is not None
+        assert p is not None  # noqa: S101 - config.py requires [vms.NAME.proxmox] for guest tools and start_on_open, the only users
         self._base = f"{p.api_url.rstrip('/')}/api2/json/nodes/{p.node}/qemu/{vm.ref}"
         self._headers = {"Authorization": f"PVEAPIToken={p.api_token}"}
         self._verify = ssl.create_default_context(cafile=p.ca_file)

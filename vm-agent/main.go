@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"math/big"
 	"net"
 	"net/http"
@@ -56,7 +57,11 @@ func main() {
 		serial := fl.String("serial", "", "serial ports, separated by commas")
 		vsock := fl.Uint("vsock", 0, "vsock port for direct connections from the host, such as 8765")
 		noTLS := fl.Bool("no-tls", false, "plain HTTP: the token crosses the network in the clear")
-		fl.Parse(os.Args[2:])
+		_ = fl.Parse(os.Args[2:]) // ExitOnError: it exits instead of returning an error
+		if *vsock > math.MaxUint32 {
+			err = fmt.Errorf("-vsock %d is not a port number", *vsock)
+			break
+		}
 		err = initConfig(*dir, *listen, *serial, uint32(*vsock), *noTLS)
 	case "oneshot":
 		path := fl.String("config", defaultConfig(), "config file")
@@ -64,11 +69,11 @@ func main() {
 		out := fl.String("out", "", "file for the raw HTTP response")
 		rmIn := fl.Bool("rm-in", false, "delete the request file once read; it holds the token")
 		b64 := fl.Bool("b64", false, "both files are base64")
-		fl.Parse(os.Args[2:])
+		_ = fl.Parse(os.Args[2:]) // ExitOnError: it exits instead of returning an error
 		err = oneshot(*path, *in, *out, *rmIn, *b64)
 	case "check", "run":
 		path := fl.String("config", defaultConfig(), "config file")
-		fl.Parse(os.Args[2:])
+		_ = fl.Parse(os.Args[2:]) // ExitOnError: it exits instead of returning an error
 		var cfg *Config
 		if cfg, err = loadConfig(*path); err != nil {
 			break
@@ -105,7 +110,7 @@ func run(ctx context.Context, cfg *Config) error {
 	out := os.Stderr
 	if cfg.LogFile != "" {
 		if st, err := os.Stat(cfg.LogFile); err == nil && st.Size() > 10<<20 {
-			os.Rename(cfg.LogFile, cfg.LogFile+".old") // checked at each start only
+			_ = os.Rename(cfg.LogFile, cfg.LogFile+".old") // best effort; checked at each start only
 		}
 		f, err := os.OpenFile(cfg.LogFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 		if err != nil {

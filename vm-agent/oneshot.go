@@ -73,7 +73,7 @@ func oneshot(cfgPath, in, out string, rmIn, b64 bool) error {
 		w.h.Set("Content-Type", "application/json")
 		w.h.Set("Content-Length", fmt.Sprint(len(b)))
 		w.WriteHeader(400)
-		w.Write(b)
+		_, _ = w.Write(b)
 	} else {
 		r.RemoteAddr = "guest-tools"
 		log := slog.New(slog.DiscardHandler)

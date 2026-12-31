@@ -17,17 +17,33 @@ defaults:
     shell: bash
 
 jobs:
-  lint:
+  # Everything in .pre-commit-config.yaml: file hygiene, ruff, zizmor, gitleaks and gofmt.
+  hooks:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          python-version: "3.14"
-      - run: pip install ruff==0.17.8
-      - run: ruff check mcp-server
+          go-version-file: vm-agent/go.mod
+          cache-dependency-path: vm-agent/go.sum
+      - uses: j178/prek-action@a823005f58e444f53aa44082571ac2cc45c38a87 # v3.1.3
+        with:
+          prek-version: 0.6.2
+
+  types:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mcp-server
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync --locked
+      - run: uv run ty check
 
   server:
     name: server (${{ matrix.os }}, Python ${{ matrix.python }})
@@ -40,15 +56,15 @@ jobs:
     defaults:
       run:
         working-directory: mcp-server
+    env:
+      UV_PYTHON: ${{ matrix.python }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: ${{ matrix.python }}
-      - run: pip install -e ".[test]"
-      - run: pytest tests/test_vmmcp.py
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync --locked
+      - run: uv run pytest tests/test_vmmcp.py
 
   agent:
     name: agent (${{ matrix.os }})
@@ -76,6 +92,38 @@ jobs:
         if: runner.os == 'Linux'
         run: ./build.sh
 
+  # golangci-lint checks Linux and Windows code separately, since each has its own files.
+  agent-lint:
+    name: agent-lint (${{ matrix.goos }})
+    strategy:
+      fail-fast: false
+      matrix:
+        goos: [linux, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: vm-agent/go.mod
+          cache-dependency-path: vm-agent/go.sum
+      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
+        env:
+          GOOS: ${{ matrix.goos }}
+        with:
+          version: v2.16.0
+          working-directory: vm-agent
+      # Installed for the runner, then pointed at the target: GOOS on `go run` would build a
+      # govulncheck that this machine cannot start.
+      - name: govulncheck
+        working-directory: vm-agent
+        env:
+          TARGET_GOOS: ${{ matrix.goos }}
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          GOOS=$TARGET_GOOS "$(go env GOPATH)/bin/govulncheck" ./...
+
   # The MCP server against the real agent, and the Hyper-V scripts in PowerShell 7 with mocked cmdlets.
   together:
     runs-on: ubuntu-latest
@@ -87,18 +135,16 @@ jobs:
         with:
           go-version-file: vm-agent/go.mod
           cache-dependency-path: vm-agent/go.sum
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.14"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Build the agent
         working-directory: vm-agent
         run: CGO_ENABLED=0 go build -trimpath -o vm-agent .
       - name: Install the server
         working-directory: mcp-server
-        run: pip install -e ".[test]"
+        run: uv sync --locked
       - name: Server with the real agent
         working-directory: mcp-server
-        run: VM_AGENT="$GITHUB_WORKSPACE/vm-agent/vm-agent" pytest tests/test_real_agent.py
+        run: VM_AGENT="$GITHUB_WORKSPACE/vm-agent/vm-agent" uv run pytest tests/test_real_agent.py
       - name: Hyper-V scripts
         working-directory: mcp-server
-        run: PWSH="$(command -v pwsh)" pytest tests/test_vmmcp.py -k hyperv
+        run: PWSH="$(command -v pwsh)" uv run pytest tests/test_vmmcp.py -k hyperv

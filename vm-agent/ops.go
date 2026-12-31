@@ -199,7 +199,7 @@ func (a *Agent) exec(ctx context.Context, body []byte, attrs *[]any) (*execResul
 	}
 	defer tree.Close()
 	done := make(chan struct{})
-	go func() { cmd.Wait(); close(done) }()
+	go func() { _ = cmd.Wait(); close(done) }() // the exit code is read from cmd.ProcessState
 
 	res := &execResult{}
 	timer := time.NewTimer(time.Duration(timeout * float64(time.Second)))
@@ -293,7 +293,7 @@ func syncFile(f *os.File) error {
 // Windows does not let a folder be flushed this way.
 func syncDir(dir string) {
 	if d, err := os.Open(dir); err == nil {
-		d.Sync()
+		_ = d.Sync() // best effort
 		d.Close()
 	}
 }

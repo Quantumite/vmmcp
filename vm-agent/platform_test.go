@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-type fakeArch struct{ portableArch }
+type fakeArch struct{ portableArch } //nolint:unused // on amd64 every method is overridden
 
 func (fakeArch) Hypervisor() string { return "TestVisor" }
 
@@ -116,7 +116,7 @@ func TestVsock(t *testing.T) {
 	for _, cid := range []uint32{1, 3, 42} {
 		c := connect(cid)
 		c.SetReadDeadline(time.Now().Add(2 * time.Second))
-		if _, err := c.Read(make([]byte, 1)); err != io.EOF {
+		if _, err := c.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
 			t.Fatalf("cid %d: %v", cid, err)
 		}
 	}

@@ -4,22 +4,23 @@ from __future__ import annotations
 
 import asyncio
 import os
+from collections.abc import Sequence
 
 from .errors import VmError
 
 
-def redact(text: str, secrets: list[str]) -> str:
+def redact(text: str, secrets: Sequence[str]) -> str:
     for secret in secrets:
         text = text.replace(secret, "[redacted]")
     return text
 
 
-async def run(argv: list[str], *, timeout: float, secrets: list[str] = (), env: dict[str, str] | None = None) -> str:
+async def run(argv: list[str], *, timeout: float, secrets: Sequence[str] = (), env: dict[str, str] | None = None) -> str:
     """Run a program to completion and return its stdout. Raises VmError on any failure."""
     return (await _run(argv, None, timeout, secrets, env))[0]
 
 
-async def run_with_input(argv: list[str], text: str, *, timeout: float, secrets: list[str] = ()) -> tuple[str, str]:
+async def run_with_input(argv: list[str], text: str, *, timeout: float, secrets: Sequence[str] = ()) -> tuple[str, str]:
     """The same, feeding text on stdin. Returns stdout and redacted stderr."""
     out, err = await _run(argv, text.encode(), timeout, secrets, None)
     return out, redact(err, list(secrets))

@@ -42,7 +42,7 @@ func (linuxPlatform) OpenSerial(name string, baud int) (io.ReadWriteCloser, erro
 			unix.Close(fd)
 			return nil, &os.PathError{Op: "configure", Path: name, Err: err}
 		}
-		unix.IoctlSetInt(fd, unix.TCFLSH, unix.TCIOFLUSH)
+		_ = unix.IoctlSetInt(fd, unix.TCFLSH, unix.TCIOFLUSH) // drop stale bytes; best effort
 	}
 	return &fdPort{fd: fd}, nil
 }
@@ -51,7 +51,7 @@ func (p *fdPort) do(event int16, call func() (int, error)) (int, error) {
 	p.users.RLock()
 	defer p.users.RUnlock()
 	for !p.closed.Load() {
-		fds := []unix.PollFd{{Fd: int32(p.fd), Events: event}}
+		fds := []unix.PollFd{{Fd: int32(p.fd), Events: event}} //nolint:gosec // a file descriptor fits in int32
 		if n, err := unix.Poll(fds, 200); n == 0 || errors.Is(err, unix.EINTR) {
 			continue
 		} else if err != nil {

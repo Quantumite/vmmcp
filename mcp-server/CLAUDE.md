@@ -28,12 +28,18 @@ it first, then both sides. Paths and commands below are relative to this folder.
 
 ## Tests
 
+uv manages the environment from `uv.lock`; `uv sync` once, then prefix commands with `uv run`.
+
 | Tier | Command | Needs |
 |---|---|---|
-| Unit | `pytest tests/test_vmmcp.py` | Nothing. Stub agent, imitated platform tools |
-| Real agent | `VM_AGENT=/path/to/vm-agent pytest tests/test_real_agent.py` | The agent's Linux binary |
-| Hyper-V scripts | `PWSH=/path/to/pwsh pytest -k hyperv` | PowerShell 7 on Linux; cmdlets are mocked |
-| Real guest | `VMMCP_E2E=DIR AGENT_DIR=DIR pytest tests/e2e` | Root, libvirt, QEMU. See `tests/e2e/conftest.py` |
+| Lint and types | `uv run ruff check` and `uv run ty check` | Nothing. Both must pass |
+| Unit | `uv run pytest tests/test_vmmcp.py` | Nothing. Stub agent, imitated platform tools |
+| Real agent | `VM_AGENT=/path/to/vm-agent uv run pytest tests/test_real_agent.py` | The agent's Linux binary |
+| Hyper-V scripts | `PWSH=/path/to/pwsh uv run pytest -k hyperv` | PowerShell 7 on Linux; cmdlets are mocked |
+| Real guest | `VMMCP_E2E=DIR AGENT_DIR=DIR uv run pytest tests/e2e` | Root, libvirt, QEMU. See `tests/e2e/conftest.py` |
+
+`uvx prek run --all-files` from the repository root runs the hooks in `../.pre-commit-config.yaml`,
+as CI does. A `# noqa` or `# ty: ignore` needs a reason after it.
 
 For the last one, first run `tests/e2e/build_guest.sh DIR` and `tests/e2e/build_arm64.sh DIR AGENT_DIR`.
 `AGENT_DIR` is the full path of `../vm-agent`, after its `build.sh` has filled `dist/`.
@@ -42,8 +48,8 @@ minutes without KVM, so run it only after changing `frames.py` or the agent's st
 
 On Windows the unit tests run a smaller set, plus a named pipe test that runs only there. They pass on
 Windows 11 with Python 3.14 (17 passed, 9 skipped). CI runs them on Linux and Windows for every push and
-pull request (`../.github/workflows/ci.yml`), along with ruff, the agent's tests, the real-agent tier and
-the Hyper-V scripts.
+pull request (`../.github/workflows/ci.yml`), along with the hooks, ty, the agent's tests and linters,
+the real-agent tier and the Hyper-V scripts.
 
 ## Next: Hyper-V, VirtualBox and VMware Workstation on Windows
 

@@ -306,7 +306,8 @@ async def test_windows_named_pipe():
             while f := self.decoder.next():
                 self.transport.write(frames.encode({"v": 1, "id": f[0]["id"], "status": 200, "seq": 0, "more": False}, b'{"status":"ok"}'))
 
-    [server] = await asyncio.get_running_loop().start_serving_pipe(Agent, name)
+    # Only the Windows event loop has start_serving_pipe, and this test runs only on Windows.
+    [server] = await asyncio.get_running_loop().start_serving_pipe(Agent, name)  # ty: ignore[missing-attribute]
     try:
         vm = config.Vm("p", "hyperv", "p", "windows", "t", config.Channel("pipe", endpoint=name))
         m = Manager(config.Config({"p": vm}))

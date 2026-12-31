@@ -57,9 +57,9 @@ class VMware:
         return await procs.run([self.cfg.vmrun, "-T", self.cfg.vmrun_type, *args], timeout=TIMEOUT)
 
     async def is_running(self) -> bool:
-        want = os.path.normcase(os.path.normpath(self.vm.ref))
+        want = os.path.normcase(os.path.normpath(self.vm.ref))  # noqa: ASYNC240 - string work, no I/O
         lines = (await self._vmrun("list")).splitlines()
-        return any(os.path.normcase(os.path.normpath(line.strip())) == want for line in lines if line.strip())
+        return any(os.path.normcase(os.path.normpath(line.strip())) == want for line in lines if line.strip())  # noqa: ASYNC240
 
     async def start(self) -> None:
         await self._vmrun("start", self.vm.ref, "nogui")

@@ -42,7 +42,9 @@ def make_inner(nest):
     r = nest / "root"
     for d in ("bin", "proc", "sys", "dev", "tmp", "etc/vm-agent"):
         (r / d).mkdir(parents=True)
-    shutil.copy(shutil.which("busybox"), r / "bin/busybox")
+    busybox = shutil.which("busybox")
+    assert busybox, "busybox is needed on this machine"
+    shutil.copy(busybox, r / "bin/busybox")
     for a in ("sh", "mount", "insmod", "echo"):
         (r / "bin" / a).symlink_to("busybox")
     shutil.copy(f"{AGENT_DIR}/dist/vm-agent-linux-amd64", r / "bin/vm-agent")

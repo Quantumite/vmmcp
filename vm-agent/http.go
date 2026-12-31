@@ -26,7 +26,7 @@ func (a *Agent) httpHandler() http.Handler {
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Content-Length", strconv.Itoa(len(b)))
 			w.WriteHeader(status)
-			w.Write(b)
+			_, _ = w.Write(b) // the caller has gone; nobody to tell
 		}
 
 		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -81,7 +81,10 @@ func (a *Agent) httpHandler() http.Handler {
 				reply(nil, err)
 				return
 			}
-			f.Seek(0, io.SeekStart)
+			if _, err := f.Seek(0, io.SeekStart); err != nil {
+				reply(nil, err)
+				return
+			}
 			w.Header().Set("X-Content-SHA256", hex.EncodeToString(h.Sum(nil)))
 			w.Header().Set("Content-Type", "application/octet-stream")
 			w.Header().Set("Content-Length", strconv.FormatInt(size, 10))

@@ -55,6 +55,7 @@ type Arch interface {
 	Hypervisor() string
 }
 
-type portableArch struct{}
+// portableArch is used as is on every GOARCH but amd64, which overrides all of it for now.
+type portableArch struct{} //nolint:unused // see arch_other.go
 
-func (portableArch) Hypervisor() string { return "" }
+func (portableArch) Hypervisor() string { return "" } //nolint:unused // see arch_other.go

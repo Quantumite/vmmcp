@@ -15,7 +15,7 @@ from test_vmmcp import BINARY, HERE, fails, ok, script
 from vmmcp import config
 from vmmcp.server import build
 
-AGENT = os.environ.get("VM_AGENT")
+AGENT = os.environ.get("VM_AGENT", "")
 pytestmark = pytest.mark.skipif(not AGENT, reason="set VM_AGENT to the agent binary to run this")
 
 

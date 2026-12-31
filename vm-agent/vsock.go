@@ -64,7 +64,7 @@ func (a *Agent) acceptVsock(ctx context.Context, ln VsockListener) error {
 		go func(conn io.ReadWriteCloser) {
 			defer wg.Done()
 			defer func() { <-slots }()
-			a.serveStream(ctx, fmt.Sprintf("vsock:%d", cid), conn)
+			_ = a.serveStream(ctx, fmt.Sprintf("vsock:%d", cid), conn) // ends when the host hangs up
 		}(conn)
 	}
 }

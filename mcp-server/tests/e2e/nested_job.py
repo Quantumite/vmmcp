@@ -24,11 +24,11 @@ async def ok(c, tool, **args):
 
 async def main():
     async with Client(build(config.load(NEST / "vms.toml"))) as c:
-        for attempt in range(int(sys.argv[2]) if len(sys.argv) > 2 else 40):  # emulation inside emulation boots slowly
+        for _ in range(int(sys.argv[2]) if len(sys.argv) > 2 else 40):  # emulation inside emulation boots slowly
             r = await c.call_tool("open_vm", {"vm": "inner"})
             if not r.is_error:
                 break
-            print(r.content[0].text, flush=True)
+            print(getattr(r.content[0], "text", r.content), flush=True)
             await asyncio.sleep(3)
         print("opened", r.structured_content, flush=True)
         r = await ok(c, "run_command", vm="inner", command="echo out; echo err >&2; exit 3", timeout_s=300)

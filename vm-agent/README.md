@@ -186,7 +186,8 @@ Limits to know about:
 | Windows on ARM64 | nothing: it only builds | **not tested** |
 | Ubuntu 24.04 guest under libvirt, by the MCP server's tests | `install.sh`, commands and files over network, serial and virtio-serial, and a 9p shared folder | pass |
 | The kernel's own vsock host side (`/dev/vhost-vsock`), by the MCP server's tests, in a VM inside a VM | A program put and run, and 2 MB put and pulled, with a 6.8.0-31 guest kernel | pass |
-| Real Windows | nothing: the service, `install.ps1` (syntax checked only), PowerShell code | **not tested** |
+| Windows 11 on x86-64 | `go test ./...`: `cmd.exe`, the job object that kills a process tree, files, HTTPS and `oneshot` | pass |
+| Real Windows | the service, `install.ps1` (syntax checked only), PowerShell code, a COM port | **not tested** |
 | Hyper-V, VMware, VirtualBox, Proxmox | nothing | **not tested** |
 
 (*) The vsock host side was the user-space program `vhost-device-vsock`, because the build machine has
@@ -200,6 +201,8 @@ Go 1.27 or later. The one dependency, `golang.org/x/sys`, is downloaded by the f
 CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o vm-agent .
 ./build.sh                                   # every ready-made binary, into dist/
 go test -race ./...
+golangci-lint run                            # with GOOS=windows too; settings in .golangci.yml
+go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 ./test-arch.sh                               # the same tests on other architectures, emulated
 ./test-vm.sh amd64 VMLINUZ                   # inside a throwaway QEMU VM, over its serial ports
 ./test-vm.sh arm64 VMLINUZ ARM64-BUSYBOX
@@ -209,10 +212,11 @@ End-to-end tests with the MCP server are in `../mcp-server/tests`.
 
 ## Picking this up on Windows
 
-The Windows code passes under Wine but has never run on Windows. Check these first, in this order:
+The Windows code passes under Wine, and `go test ./...` passes on Windows 11. The rest has never run
+on Windows. Check these first, in this order:
 
-1. `go test ./...` in this folder. It covers `cmd.exe`, the job object that kills a process tree,
-   files, HTTPS and `oneshot`.
+1. `go test ./...` in this folder, which CI also runs on Windows. It covers `cmd.exe`, the job object
+   that kills a process tree, files, HTTPS and `oneshot`.
 2. `install.ps1 -Listen ...` in a VM: the service starts as LocalService, stops cleanly, and starts
    after a reboot. Then `-FullControl`, an upgrade and `-Uninstall`.
 3. `"interpreter": "powershell"`: accented output, `exit 3`, and a failing native command.

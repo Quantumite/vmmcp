@@ -74,7 +74,7 @@ class GuestTools(Protocol):
 
 def _guest_path(vm: Vm, name: str) -> str:
     windows = vm.guest_os == "windows"
-    folder = vm.channel.guest_temp_dir or (r"C:\Windows\Temp" if windows else "/tmp")
+    folder = vm.channel.guest_temp_dir or (r"C:\Windows\Temp" if windows else "/tmp")  # noqa: S108 - a folder in the guest
     return folder.rstrip("\\/") + ("\\" if windows else "/") + name
 
 
@@ -289,7 +289,7 @@ class _Parsed(io.BytesIO):
 
 def parse_http_response(raw: bytes) -> tuple[int, list[tuple[str, str]], bytes]:
     try:
-        r = http.client.HTTPResponse(_Parsed(raw))  # type: ignore[arg-type]
+        r = http.client.HTTPResponse(_Parsed(raw))  # ty: ignore[invalid-argument-type] - it only calls makefile
         r.begin()
         body = r.read()
     except (http.client.HTTPException, ValueError, OSError):

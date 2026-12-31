@@ -14,24 +14,27 @@ to the small VM agent in each guest, on KVM/QEMU, Proxmox, Hyper-V, VMware Works
 ## Set up
 
 1. Install the [VM agent](https://github.com/Quantumite/vmmcp/blob/main/vm-agent/README.md) in the guest and note its token.
-2. On the machine that will run this server (Python 3.11 or later):
-   `python -m venv .venv`, then `.venv/bin/pip install .`
-   (on Windows, `.venv\Scripts\pip install .`).
-3. Copy `vms.example.toml` to `vms.toml`, keep the entries you need, and check it:
-   `.venv/bin/vmmcp --config vms.toml --check`
+2. On the machine that will run this server, install it with Python 3.11 or later:
+   `pipx install vmmcp` or `uv tool install vmmcp`. Either puts a `vmmcp` command on your PATH.
+   From a clone of this repository, `pip install ./mcp-server` does the same.
+3. Copy [`vms.example.toml`](https://github.com/Quantumite/vmmcp/blob/main/mcp-server/vms.example.toml)
+   to `vms.toml`, keep the entries you need, and check it: `vmmcp --config vms.toml --check`
 4. Add the server to your MCP client. For most clients:
 
 ```json
 {
   "mcpServers": {
     "vms": {
-      "command": "/path/to/.venv/bin/vmmcp",
+      "command": "vmmcp",
       "args": ["--config", "/path/to/vms.toml"],
       "env": {"WIN_DEV_TOKEN": "..."}
     }
   }
 }
 ```
+
+With [uv](https://docs.astral.sh/uv/) you can skip step 2: use `"command": "uvx"` and
+`"args": ["vmmcp", "--config", "/path/to/vms.toml"]`.
 
 ## Running a program on a VM
 

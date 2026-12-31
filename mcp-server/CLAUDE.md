@@ -40,8 +40,10 @@ For the last one, first run `tests/e2e/build_guest.sh DIR` and `tests/e2e/build_
 `test_guest.py` takes about 3 minutes. `test_vsock.py` runs a guest inside a guest and takes about 11
 minutes without KVM, so run it only after changing `frames.py` or the agent's stream code.
 
-On Windows the unit tests run a smaller set, plus a named pipe test that runs only there. **None of this
-has run on Windows yet**, so the first job there is `pytest tests/test_vmmcp.py`, fixing what fails.
+On Windows the unit tests run a smaller set, plus a named pipe test that runs only there. They pass on
+Windows 11 with Python 3.14 (17 passed, 9 skipped). CI runs them on Linux and Windows for every push and
+pull request (`../.github/workflows/ci.yml`), along with ruff, the agent's tests, the real-agent tier and
+the Hyper-V scripts.
 
 ## Next: Hyper-V, VirtualBox and VMware Workstation on Windows
 

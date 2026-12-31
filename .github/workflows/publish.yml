@@ -1,0 +1,37 @@
+name: Publish to PyPI
+
+# Runs when a release is published. It takes the Python package from the release, checks that
+# release.yml built it, and uploads it to PyPI through trusted publishing, so no PyPI token is stored
+# anywhere. PyPI must list this repository, this file and the "pypi" environment as a trusted publisher.
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  pypi:
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/vmmcp/
+    permissions:
+      contents: read
+      id-token: write # trusted publishing
+      attestations: read # gh attestation verify
+    steps:
+      - name: Download the package from the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.whl' --pattern '*.tar.gz' --dir dist
+      - name: Check that release.yml built it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for f in dist/*; do
+            gh attestation verify "$f" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
+          done
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

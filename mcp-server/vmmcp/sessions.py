@@ -20,7 +20,6 @@ from .errors import VmError
 from .procs import redact
 from .providers import VmProvider, provider_for
 
-
 RECONNECT = 5
 
 

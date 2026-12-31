@@ -1,0 +1,104 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - run: pip install ruff==0.17.8
+      - run: ruff check mcp-server
+
+  server:
+    name: server (${{ matrix.os }}, Python ${{ matrix.python }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.11", "3.14"]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: mcp-server
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -e ".[test]"
+      - run: pytest tests/test_vmmcp.py
+
+  agent:
+    name: agent (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: vm-agent
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: vm-agent/go.mod
+          cache-dependency-path: vm-agent/go.sum
+      - run: go vet ./...
+      - name: go test
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then go test -race ./...; else go test ./...; fi
+      - name: Build every release binary
+        if: runner.os == 'Linux'
+        run: ./build.sh
+
+  # The MCP server against the real agent, and the Hyper-V scripts in PowerShell 7 with mocked cmdlets.
+  together:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: vm-agent/go.mod
+          cache-dependency-path: vm-agent/go.sum
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Build the agent
+        working-directory: vm-agent
+        run: CGO_ENABLED=0 go build -trimpath -o vm-agent .
+      - name: Install the server
+        working-directory: mcp-server
+        run: pip install -e ".[test]"
+      - name: Server with the real agent
+        working-directory: mcp-server
+        run: VM_AGENT="$GITHUB_WORKSPACE/vm-agent/vm-agent" pytest tests/test_real_agent.py
+      - name: Hyper-V scripts
+        working-directory: mcp-server
+        run: PWSH="$(command -v pwsh)" pytest tests/test_vmmcp.py -k hyperv

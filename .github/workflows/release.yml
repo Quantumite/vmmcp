@@ -1,8 +1,8 @@
 name: Release
 
-# Pushing a tag such as v0.1.0 tests the agent, builds it for every platform its installers know, and
-# puts the binaries, both installers and SHA256SUMS on a draft GitHub release. Read the draft, then
-# publish it from the Releases page.
+# Pushing a tag such as v0.1.0 builds the agent for every platform its installers know and the Python
+# package, attests where each file was built, and puts them all on a draft GitHub release. Read the
+# draft, then publish it from the Releases page: publish.yml then sends the Python package to PyPI.
 #
 # Before tagging, set the same version in mcp-server/pyproject.toml and vm-agent/ops.go.
 
@@ -14,7 +14,82 @@ permissions:
   contents: read
 
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check that the tag matches the source
+        run: |
+          v=${GITHUB_REF_NAME#v}
+          grep -qx "version = \"$v\"" mcp-server/pyproject.toml || { echo "::error::mcp-server/pyproject.toml is not at version $v"; exit 1; }
+          grep -qx "var version = \"$v\"" vm-agent/ops.go || { echo "::error::vm-agent/ops.go is not at version $v"; exit 1; }
+
   agent:
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # the attestations below
+      attestations: write
+      artifact-metadata: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: vm-agent/go.mod
+          cache: false # a release is built from nothing
+      - name: Test the agent
+        working-directory: vm-agent
+        run: |
+          go vet ./...
+          go test ./...
+      - name: Build the agent
+        working-directory: vm-agent
+        run: VERSION=${GITHUB_REF_NAME#v} ./build.sh
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: vm-agent/dist/vm-agent-*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: agent
+          path: vm-agent/dist/
+          if-no-files-found: error
+
+  python:
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # the attestations below
+      attestations: write
+      artifact-metadata: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Build the package
+        run: |
+          pip install build twine
+          python -m build --outdir pydist mcp-server
+          twine check --strict pydist/*
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: pydist/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python
+          path: pydist/
+          if-no-files-found: error
+
+  release:
+    needs: [agent, python]
     runs-on: ubuntu-latest
     permissions:
       contents: write # to create the release
@@ -22,38 +97,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          go-version-file: vm-agent/go.mod
-          cache-dependency-path: vm-agent/go.sum
-
-      - name: Check that the tag matches the source
-        run: |
-          v=${GITHUB_REF_NAME#v}
-          grep -qx "version = \"$v\"" mcp-server/pyproject.toml || { echo "::error::mcp-server/pyproject.toml is not at version $v"; exit 1; }
-          grep -qx "var version = \"$v\"" vm-agent/ops.go || { echo "::error::vm-agent/ops.go is not at version $v"; exit 1; }
-
-      - name: Test the agent
-        working-directory: vm-agent
-        run: |
-          go vet ./...
-          go test ./...
-
-      - name: Build the agent
-        working-directory: vm-agent
-        run: VERSION=${GITHUB_REF_NAME#v} ./build.sh
-
+          path: out
+          merge-multiple: true
       - name: Collect the release files
-        working-directory: vm-agent
         run: |
-          cp install.sh install.ps1 dist/
-          cd dist
+          cp vm-agent/install.sh vm-agent/install.ps1 out/
+          cd out
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
-
       - name: Create a draft release
-        working-directory: vm-agent/dist
+        working-directory: out
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "$GITHUB_REF_NAME" --generate-notes ./*
+        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "$GITHUB_REF_NAME" --generate-notes ./*

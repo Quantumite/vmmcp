@@ -7,6 +7,21 @@ config file.
 
 ## [Unreleased]
 
+### Fixed
+
+- Hyper-V: `start_on_open`, `on_close` and PowerShell Direct failed with "Value cannot be null" when an
+  MCP client started the server without `COMPUTERNAME` in its environment. The server now adds it.
+- Windows agent: uploads over a COM port lost bytes, because the serial driver's default input buffer
+  overflowed. The agent now asks for a 1 MiB buffer.
+- A COM-port pipe that only administrators may open now says so, instead of "Is the VM running?", and a
+  Hyper-V permission error says how to get the rights.
+
+### Added
+
+- The agent logs a warning when it drops a damaged or incomplete frame.
+- [docs/hyperv.md](docs/hyperv.md): setting up Hyper-V with a Linux and a Windows guest, and what was
+  tested. Hyper-V moves from experimental to tested.
+
 ## [0.1.0] - 2026-12-31
 
 The first release.

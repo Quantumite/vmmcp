@@ -51,22 +51,25 @@ Windows 11 with Python 3.14 (17 passed, 9 skipped). CI runs them on Linux and Wi
 pull request (`../.github/workflows/ci.yml`), along with the hooks, ty, the agent's tests and linters,
 the real-agent tier and the Hyper-V scripts.
 
-## Next: Hyper-V, VirtualBox and VMware Workstation on Windows
+## Next: VirtualBox and VMware Workstation on Windows
 
-Code for all three exists in `providers.py` and `channels.py`, written from documentation and tested only
-against imitations. For each platform, in this order:
+Hyper-V is tested with real Linux and Windows guests: `../docs/hyperv.md` has the setup, results and what
+is still open, and `tests/e2e/hyperv/` the two MCP clients used. Hyper-V's lessons apply to the others:
+MCP clients may start the server with a short environment, and a Windows guest's COM port needs the
+agent's large input buffer.
+
+Code for VirtualBox and VMware exists in `providers.py` and `channels.py`, written from documentation and
+tested only against imitations. For each platform, in this order:
 
 1. `network` channel with a guest that has the agent. This should need no changes.
 2. `start_on_open` and `on_close`: does `is_running` read the real output correctly?
 3. `pipe` channel on a virtual COM port.
-   - Hyper-V: `Set-VMComPort NAME 2 \\.\pipe\NAME`. Opening the pipe needs an elevated process.
    - VirtualBox: `VBoxManage modifyvm NAME --uart2 0x2F8 3 --uart-mode2 server \\.\pipe\NAME`.
    - VMware: a serial port in the .vmx with `fileType = "pipe"` and `pipe.endPoint = "server"`.
 4. `guest_tools` channel. Most likely to need fixing:
    - VirtualBox: whether `guestcontrol run` without `--exe` passes the arguments correctly, and what exit
      code it returns.
    - VMware: `vmrun` paths with spaces, and the guest password on the command line (known weakness).
-   - Hyper-V: Windows PowerShell 5.1, not 7, runs the script.
 5. Then copy `tests/e2e` for that platform. `test_guest.py` only depends on the config file, so a new
    fixture that boots a guest and writes `vms.toml` reuses most of it.
 

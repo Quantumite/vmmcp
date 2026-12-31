@@ -9,6 +9,8 @@ One set of operations, two encodings: HTTP and stream frames. Both the MCP serve
 | put | `PUT /files?path=...` | `op: "put"` |
 | get | `GET /files?path=...` | `op: "get"` |
 | copy | `POST /files/copy` | `op: "copy"` |
+| desktop | `GET /desktop` | `op: "desktop"` |
+| close | `POST /desktop/close` | `op: "close"` |
 
 Which channel uses what:
 
@@ -23,6 +25,9 @@ Which channel uses what:
 ## Operations (same for both encodings)
 
 - **health** returns JSON `{"status": "ok", ...}`. Extra fields are allowed (`version`, `os`).
+  `"desktop": true` means the agent can run programs on a signed-in user's desktop (see
+  [Desktop helper](#desktop-helper-windows)). Send `session`, `desktop` or `close` only to an agent
+  that reports it: an older agent ignores an unknown field and would run the command in the service.
 - **exec** takes JSON `{"command": str, "cwd": str|null, "timeout_s": number}` and returns JSON
   `{"exit_code": int|null, "stdout": str, "stderr": str, "timed_out": bool, "truncated": bool}`.
   - The command runs in the default shell: `/bin/sh -c` on Linux, `cmd.exe /d /s /c` on Windows.
@@ -36,6 +41,16 @@ Which channel uses what:
   - Optional `"interpreter": str` (python3, bash, powershell...): `command` is then source code, run
     from a temporary file that the agent deletes afterwards.
   - `timeout_s` defaults to 60. Over the agent's maximum (3600 by default) is 400.
+  - Optional `"session"`: where the command runs. Absent or `"service"`: in the agent's own account,
+    as above. `"desktop"`: in the session of the one signed-in user, through the desktop helper; 409
+    if nobody or more than one user is signed in. A number: that Windows session id, as `desktop`
+    lists it.
+  - Optional `"detach": true`, only with a desktop session: for a program that stays open. The
+    command's output goes to `NUL`. The agent answers when one of its processes shows a window, when
+    it exits, or at `timeout_s`, whichever is first, and reaching `timeout_s` does not kill it. If it
+    is still running, the answer adds `"handle": str` (unique while the agent runs), `"pid": int` and
+    `"windows": [str]` in the `open_windows` format, possibly empty; `exit_code` is null and
+    `timed_out` false. A program that has exited is answered as without `detach`.
 - **put** takes raw bytes and returns JSON `{"bytes": int, "sha256": hex}`. Write to a temporary
   file beside the target and rename it when complete, so an interrupted put leaves nothing behind.
   The parent folder must exist, otherwise 404.
@@ -46,10 +61,31 @@ Which channel uses what:
 - **copy** takes JSON `{"src": str, "dst": str}`, both paths inside the guest, and returns JSON
   `{"bytes": int, "sha256": hex}`. It overwrites `dst`, in the same way as put. It takes the
   optional `"executable": true` too.
+- **desktop** takes no body and returns JSON
+  `{"sessions": [{"id": int, "user": str, "state": str, "helper": bool, "programs": [...]}]}`:
+  the Windows sessions that have a signed-in user, whether someone is looking at them (`state` is
+  `active` or `disconnected`), and whether a helper runs there. A program started in a disconnected
+  session runs, but nobody sees it until the user reconnects. Each program is
+  `{"handle": str, "pid": int, "command": str, "windows": [str]}`, for the detached programs that
+  still run. It never starts a helper.
+- **close** takes JSON `{"handle": str|null, "grace_s": number}` and ends detached programs: the
+  one with that handle, or with `null` all of them, after which every helper exits.
+  - First it asks: each visible top-level window of the program's processes gets `WM_CLOSE`, as if
+    its X were clicked. Whatever still runs after `grace_s` (default 5, at most 60; 0 skips asking)
+    is killed with the rest of its job.
+  - Returns `{"programs": [{"handle": str, "how": str, "exit_code": int|null, "windows": [str]}]}`.
+    `how` is `exited` (it closed when asked), `killed`, or `gone` (it had already exited). `windows`
+    lists, in the `open_windows` format, what was still open when it was killed, such as a "save
+    changes?" prompt.
+  - If a helper does not answer within `grace_s` + 10 seconds, the agent ends its task (see
+    [Lifetime](#lifetime)) and every program of that helper is `killed`.
+  - An unknown handle is 404.
 - All paths must be absolute, otherwise 400.
 - **Errors** use HTTP status numbers in both encodings, with JSON `{"error": str}`:
-  400 bad request, 401 bad token, 403 permission denied, 404 no such file,
-  413 too large, 429 too many commands at once, 500 anything else.
+  400 bad request, 401 bad token, 403 permission denied, 404 no such file or handle,
+  409 no such desktop (nobody signed in, several users and no session id, or the helper did not
+  start), 413 too large, 429 too many commands at once, 500 anything else, 501 no desktop on this
+  guest (Linux, or the helper task is not installed).
 - The token goes with every request: `Authorization: Bearer <token>` in HTTP, `token` in a stream.
   Never log it and never put it in an error.
 
@@ -113,6 +149,101 @@ For Linux guests on KVM/QEMU. The agent listens on a vsock port, 8765 by convent
 connects to (guest CID, port). Each connection is one channel with the stream frames above; several can
 be open at once. The agent closes a connection from any CID but the host's (2) without reading it.
 Send a frame in writes of at most 16 KiB, because one 64 KiB write did not get through a tested device.
+
+## Desktop helper (Windows)
+
+The Windows agent is a service running as LocalService in session 0, whose desktop nobody sees. To
+show a program to a signed-in user, the service has a second copy of itself, the helper, run in that
+user's session as that user, and passes it the requests that name a desktop session. Not written
+yet; `docs/hyperv.md` has the tests it is based on.
+
+It is off unless installed, because it lets whoever holds the agent's token act as any user who signs
+in. The helper runs without elevation, but on Windows Server the built-in Administrator has no UAC
+filtering, so a helper in that account is a full administrator.
+
+### Start
+
+`install.ps1 -Desktop` registers the task `\vmmcp\desktop-helper`:
+
+- Action `"<install folder>\vm-agent.exe" desktop-helper`, with no other arguments.
+- Principal: the group `BUILTIN\Users` (S-1-5-32-545), logon type 4 (group), run level limited. It
+  runs only in a session where a member is signed in, as that member, active or disconnected.
+- No time limit. Multiple instances: parallel. "Ignore new" applies to the whole task, not to each
+  session, so a helper in one session would block the start in another. The service keeps to one
+  helper per session itself (see the hello).
+- Security descriptor `D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;GRGX;;;LS)`: administrators and SYSTEM own it,
+  and LocalService may read, run and end it, nothing more.
+
+`health` reports `"desktop": true` when the agent finds this task. On a request for a session that
+has no helper:
+
+1. The agent lists the sessions and their users (`WTSEnumerateSessions`, `WTSQuerySessionInformation`).
+   It never takes the user's session from `WTSGetActiveConsoleSessionId`: in a Hyper-V enhanced
+   session or over Remote Desktop the user is not on the console, and that call names an empty one.
+   No signed-in user, or several and no session id: 409.
+2. It starts the task in that one session with the Task Scheduler API:
+   `IRegisteredTask::RunEx(params=null, flags=TASK_RUN_USE_SESSION_ID (4), sessionID=N, user=null)`.
+   Never `schtasks /run` or `Run`, which start a helper in every session with a signed-in member.
+   `RunEx` fails with `E_INVALIDARG` (0x80070057) for a session without a user and
+   `ERROR_FILE_NOT_FOUND` (0x80070002) for a session that does not exist: both are 409.
+3. It waits up to 15 seconds for that session's hello on the pipe; otherwise 409.
+
+A start with nobody signed in reports success and does nothing: the task stays ready and no instance
+is queued for a later sign-in. That is why step 1 comes first.
+
+### Pipe
+
+- The service creates `\\.\pipe\vmmcp-desktop` when it starts, with `FILE_FLAG_FIRST_PIPE_INSTANCE`
+  and `PIPE_REJECT_REMOTE_CLIENTS`. Its access list allows LocalService and INTERACTIVE (S-1-5-4) to
+  read and write, nobody else. If the name is taken, someone else holds it: the agent logs that and
+  works without a desktop (`health` omits `desktop`).
+- The helper connects as a client. Before it sends anything, it checks that the pipe's owner is
+  LocalService (S-1-5-19) and that its server runs in session 0 (`GetNamedPipeServerSessionId`).
+  Otherwise it exits.
+- Stream frames as in [Stream frames](#stream-frames) and the stream rules, without the token: both
+  ends know each other from the system. The bearer token never reaches the helper.
+- **Hello.** The helper's first frame is a request with `op: "hello"` and the body
+  `{"session": int, "user": str, "pid": int, "version": str}`. Once it has read that frame (Windows
+  refuses to impersonate a pipe client before any data is read), the service impersonates the client
+  (`ImpersonateNamedPipeClient`) and checks `GetNamedPipeClientSessionId`. It refuses with 403, then
+  closes, unless the client's token has that user and session, the session is not 0, the version
+  equals its own, and no other helper is connected for that session. Otherwise it answers 200 with
+  `{"idle_s": number}`.
+- After the hello, the service sends requests (`exec`, `desktop`, `close`) and the helper answers
+  them, one at a time per connection.
+- The helper keeps one idle connection. When a request arrives on it, the helper opens another, with
+  its own hello, before it runs the request, so a `close` can arrive while a command runs. At most as
+  many connections as the agent's concurrent command limit.
+
+### Running
+
+- `exec` runs as without a session, with the user's environment and, when `cwd` is null, the user's
+  profile folder. An `interpreter` file goes in the user's temporary folder.
+- Every command gets its own job object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, and the helper
+  holds its handle. A detached program lives as long as any process of its job runs.
+- Its windows are found as for `open_windows`. In a user's session `IsWindowVisible` works too.
+- A program that hands its work to a process outside the job escapes it: a Store app such as the
+  Windows 11 Calculator, or one that passes its file to a copy that already runs. Its handle is then
+  `gone` at once, and `close` cannot reach that window.
+
+### Lifetime
+
+Nothing the helper started outlives it, and the helper never outlives the service:
+
+- `close` with `null`: the helper closes its programs as described, answers, and exits.
+- Idle: no program and no request for `idle_s` (default 600): it exits.
+- The pipe breaks, because the service stopped or restarted: it exits. The kill-on-close jobs end
+  its programs.
+- The user signs out: Windows ends the helper and its jobs with it. The service sees the pipe close
+  and forgets that session's programs. The agent itself cannot sign anyone out (`logoff` as
+  LocalService is access denied), and must not try.
+- A helper that does not answer: the agent runs `schtasks /end /tn \vmmcp\desktop-helper`, which the
+  descriptor allows. It ends the helpers of every session, and their jobs take their programs.
+
+### Not tested yet
+
+- Ending one session's helper through its `IRunningTask::Stop`, which would spare the other sessions.
+- Two users active at the same time: in the tests, one of the two sessions was disconnected.
 
 ## One-shot command (guest tools)
 

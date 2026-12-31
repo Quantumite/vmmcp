@@ -24,6 +24,7 @@ from .config import Config, Vm
 from .errors import VmError
 from .frames import StreamTransport
 from .libvirt import Virsh
+from .providers import hyperv_error
 from .proxmox import ProxmoxApi
 
 
@@ -119,7 +120,10 @@ try {
             "VMMCP_AGENT": _oneshot(self.vm, req, resp)[0],
         }  # fmt: skip
         argv = [self.cfg.powershell, "-NoProfile", "-NonInteractive", "-Command", self.SCRIPT]
-        await procs.run(argv, timeout=timeout + 60, secrets=self.vm.secrets, env=env)
+        try:
+            await procs.run(argv, timeout=timeout + 60, secrets=self.vm.secrets, env=env)
+        except VmError as e:
+            raise hyperv_error(e) from None
         return (work / resp).read_bytes()
 
 

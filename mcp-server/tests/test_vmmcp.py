@@ -317,6 +317,30 @@ async def test_windows_named_pipe():
         server.close()
 
 
+async def test_pipe_access_denied_says_why(monkeypatch):
+    async def denied(endpoint):
+        raise PermissionError(13, "Access is denied")
+
+    monkeypatch.setattr(frames, "connect", denied)
+    started = asyncio.get_running_loop().time()
+    with pytest.raises(VmError, match="only administrators"):
+        await frames.StreamTransport(r"\\.\pipe\vm")._connected()
+    assert asyncio.get_running_loop().time() - started < 1  # no point waiting for the pipe to come back
+
+
+def test_hyperv_rights_and_minimal_environment(monkeypatch):
+    from vmmcp import procs, providers
+
+    refused = providers.hyperv_error(VmError("powershell.exe failed: You do not have the required permission"))
+    assert "Hyper-V Administrators" in str(refused)
+    assert str(providers.hyperv_error(VmError("other"))) == "other"
+    # MCP clients may start the server without COMPUTERNAME, and every Hyper-V cmdlet then fails.
+    monkeypatch.delenv("COMPUTERNAME", raising=False)
+    monkeypatch.setattr(procs.os, "name", "nt")
+    env = procs.environment({"VMMCP_VM": "x"})
+    assert env["COMPUTERNAME"] and env["VMMCP_VM"] == "x"
+
+
 def test_version_option():
     import subprocess
 

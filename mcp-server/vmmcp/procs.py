@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import platform
 from collections.abc import Sequence
 
 from .errors import VmError
@@ -26,6 +27,18 @@ async def run_with_input(argv: list[str], text: str, *, timeout: float, secrets:
     return out, redact(err, list(secrets))
 
 
+def environment(extra: dict[str, str] | None = None) -> dict[str, str]:
+    """This process's environment plus extra, with what the platforms' tools need and MCP clients may drop.
+
+    An MCP client may start the server with only a short list of variables. Without COMPUTERNAME, every
+    Hyper-V cmdlet fails with "Value cannot be null. Parameter name: name".
+    """
+    env = dict(os.environ)
+    if os.name == "nt" and not env.get("COMPUTERNAME"):
+        env["COMPUTERNAME"] = platform.node()
+    return {**env, **(extra or {})}
+
+
 async def _run(argv, stdin: bytes | None, timeout: float, secrets, env) -> tuple[str, str]:
     tool = os.path.basename(argv[0])
     try:
@@ -34,7 +47,7 @@ async def _run(argv, stdin: bytes | None, timeout: float, secrets, env) -> tuple
             stdin=asyncio.subprocess.DEVNULL if stdin is None else asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
-            env={**os.environ, **env} if env else None,
+            env=environment(env),
         )
     except OSError as e:
         raise VmError(f"cannot run {tool}: {e.strerror}. Is it installed on the machine running this server?") from None

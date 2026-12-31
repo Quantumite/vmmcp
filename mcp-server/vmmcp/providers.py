@@ -12,6 +12,7 @@ from typing import Protocol
 
 from . import procs
 from .config import Config, Vm
+from .errors import VmError
 from .libvirt import Virsh
 from .proxmox import ProxmoxApi
 
@@ -24,6 +25,17 @@ class VmProvider(Protocol):
     async def shutdown(self) -> None: ...
 
 
+HYPERV_RIGHTS = (
+    "This account cannot manage Hyper-V. Add it to the Hyper-V Administrators group and sign in to Windows "
+    "again, or start the MCP client as administrator"
+)
+
+
+def hyperv_error(e: VmError) -> VmError:
+    """Says how to fix it when Hyper-V refused for lack of rights."""
+    return VmError(f"{e} {HYPERV_RIGHTS}") if "required permission" in str(e) else e
+
+
 class HyperV:
     """Hyper-V PowerShell module. The VM name travels in the environment, never in script text."""
 
@@ -31,11 +43,14 @@ class HyperV:
         self.cfg, self.vm = cfg, vm
 
     async def _ps(self, script: str) -> str:
-        return await procs.run(
-            [self.cfg.powershell, "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; " + script],
-            timeout=TIMEOUT,
-            env={"VMMCP_VM": self.vm.ref},
-        )
+        try:
+            return await procs.run(
+                [self.cfg.powershell, "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; " + script],
+                timeout=TIMEOUT,
+                env={"VMMCP_VM": self.vm.ref},
+            )
+        except VmError as e:
+            raise hyperv_error(e) from None
 
     async def is_running(self) -> bool:
         return (await self._ps("(Get-VM -Name $env:VMMCP_VM).State.ToString()")).strip() == "Running"

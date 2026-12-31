@@ -142,6 +142,12 @@ class StreamTransport(httpx.AsyncBaseTransport):
                 try:
                     self._io = await asyncio.wait_for(connect(self.endpoint), 10)
                     break
+                except PermissionError:
+                    # Waiting will not help. Hyper-V makes a VM's COM-port pipe for administrators only.
+                    raise VmError(
+                        f"cannot open {self.endpoint}: access is denied. The hypervisor lets only administrators "
+                        "open this pipe (Hyper-V does): start the MCP client as administrator"
+                    ) from None
                 except (OSError, ValueError, TimeoutError) as e:
                     # A pipe can be gone for a moment after the last connection closed.
                     if time.monotonic() >= deadline or isinstance(e, ValueError):

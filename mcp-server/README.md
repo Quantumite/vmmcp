@@ -98,8 +98,9 @@ With `channel.type = "network"` or `"pipe"` on Proxmox, this also needs the `[vm
 | KVM/QEMU | Network, serial, virtio-serial, guest tools, shared folder, vsock, compiled programs, start and stop, power cut, agent crash, ARM64 guest | |
 | Proxmox, VMware, VirtualBox, Hyper-V | | Guest tools, start and stop |
 
-The real guests ran under QEMU's emulation, without KVM acceleration. The server has not run on Windows,
-so named pipes are untested. `CLAUDE.md` lists the test commands and what to do next on Windows.
+The real guests ran under QEMU's emulation, without KVM acceleration. On Windows 11 the unit tests
+pass, including a named pipe to an imitated hypervisor; no real hypervisor's pipe has been tried yet.
+`CLAUDE.md` lists the test commands and what to do next on Windows.
 
 ## Extending
 

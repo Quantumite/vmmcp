@@ -1,36 +1,133 @@
 # vmmcp
 
-Lets an LLM work on virtual machines. An MCP server opens a VM by name, runs commands or code on it, and
-copies files in and out. A small agent inside each VM does the work and sends the results back.
+**Give your AI assistant its own virtual machines.**
+
+[![CI](https://github.com/Quantumite/vmmcp/actions/workflows/ci.yml/badge.svg)](https://github.com/Quantumite/vmmcp/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/vmmcp)](https://pypi.org/project/vmmcp/)
+[![Python](https://img.shields.io/pypi/pyversions/vmmcp)](https://pypi.org/project/vmmcp/)
+[![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
+
+<!-- A short recording goes here: an assistant opening a VM, running something and pulling a file. -->
+
+vmmcp is an [MCP](https://modelcontextprotocol.io) server that lets an LLM open a virtual machine by
+name, run commands or code in it, and copy files in and out. A small agent inside each VM does the
+work and sends the results back.
+
+Coding assistants normally work on the machine they run on. With vmmcp they can also work somewhere
+else: test on Windows from a Linux desktop, try an installer on a clean VM, build and run on ARM, or
+poke at something risky in a VM you can throw away.
 
 ```
-LLM  <-- MCP -->  mcp-server  <-- network, serial port, vsock or guest tools -->  vm-agent (in the VM)
+LLM  <-- MCP -->  vmmcp server  <-- network, serial port, vsock or guest tools -->  vm-agent (in the VM)
 ```
+
+## What the LLM gets
+
+| Tool | What it does |
+|---|---|
+| `list_vms` | The VMs it may use, their platforms, and which are open |
+| `open_vm`, `close_vm` | Connect and disconnect; can also start and shut down the VM |
+| `run_command` | A shell command, with exit code, stdout, stderr and a timeout |
+| `run_code` | Source code for an interpreter such as `python3` or `powershell` |
+| `put_file`, `pull_file` | Copy files in and out, checked by SHA-256 |
+
+It reaches the agent over whatever the VM has: HTTPS, a serial port or virtio-serial, a named pipe,
+vsock, or the platform's own guest tools when the VM has neither network nor serial port.
+
+## Quick start
+
+**1. Install the agent in the VM.** Download `install.sh` (Linux) or `install.ps1` (Windows) and the
+binary for the VM's processor from [Releases](https://github.com/Quantumite/vmmcp/releases) into one
+folder in the VM, then:
+
+```sh
+sudo sh install.sh --listen 192.168.122.10:8765
+```
+
+The agent's token and certificate are then in `/etc/vm-agent/` (`C:\ProgramData\vm-agent\` on
+Windows). Copy both to the host over a channel you trust. The
+[agent's README](vm-agent/README.md#install) has the Windows command and every other channel.
+
+**2. Install the server on the host,** with Python 3.11 or later:
+
+```sh
+pipx install vmmcp        # or: uv tool install vmmcp
+```
+
+**3. Describe the VM** in a `vms.toml` file:
+
+```toml
+[vms.ubuntu]
+platform = "kvm"                 # or proxmox, hyperv, vmware, virtualbox
+guest_os = "linux"
+ref = "ubuntu"                   # the platform's name for the VM
+token_env = "UBUNTU_TOKEN"       # the environment variable that holds the agent's token
+
+[vms.ubuntu.channel]
+type = "network"
+url = "https://192.168.122.10:8765"
+ca_file = "/home/me/vmmcp/ubuntu.pem"
+```
+
+Then check it with `vmmcp --config vms.toml --check`.
+[`vms.example.toml`](mcp-server/vms.example.toml) shows every platform and channel.
+
+**4. Add it to your MCP client.** Most clients take this:
+
+```json
+{
+  "mcpServers": {
+    "vms": {
+      "command": "vmmcp",
+      "args": ["--config", "/home/me/vmmcp/vms.toml"],
+      "env": {"UBUNTU_TOKEN": "..."}
+    }
+  }
+}
+```
+
+Now ask your assistant something like *"Open ubuntu, clone the repository there, run the tests and
+tell me what fails."*
+
+## Platforms
+
+| Platform | Status |
+|---|---|
+| KVM/QEMU through libvirt, on Linux | **Tested** with real Linux guests on x86-64 and ARM64, over every channel |
+| Proxmox VE | Experimental: tested against an imitation of its API |
+| Hyper-V | Experimental: scripts tested with mocked cmdlets |
+| VMware Workstation and Fusion | Experimental: tested against an imitation of `vmrun` |
+| VirtualBox | Experimental: tested against an imitation of `VBoxManage` |
+
+The agent runs on Linux (x86-64, ARM64, 32-bit ARM, x86, RISC-V) and Windows (x86-64, ARM64). Its
+tests pass on Windows 11; its installer and service have not been tried on real Windows yet.
+The server's tests pass on Linux and Windows; macOS should work but has not been tried. Each part's
+README lists exactly what was tested.
+
+If you try an experimental platform, please
+[say how it went](https://github.com/Quantumite/vmmcp/issues/new?template=platform_report.yml), whether
+it worked or not.
+
+## Safety
+
+This gives an LLM a shell on your virtual machines, and anyone who holds a VM's token can run commands
+there. Use VMs that you can afford to lose, keep tokens out of git, and read the Safety sections of
+[the server's](mcp-server/README.md) and [the agent's](vm-agent/README.md) READMEs. The agent runs as a
+limited account unless you install it with `--full-control`.
+
+## The repository
 
 | Folder | What it is |
 |---|---|
 | [`mcp-server/`](mcp-server/README.md) | The MCP server, in Python. Runs on the VM host or anywhere that can reach the VM |
-| [`vm-agent/`](vm-agent/README.md) | The agent, in Go. One program with nothing else to install, for Linux and Windows guests |
+| [`vm-agent/`](vm-agent/README.md) | The agent, in Go. One program with nothing else to install |
 | [`protocol/`](protocol/PROTOCOL.md) | The message format between the two |
 
-## Start
+## Contributing
 
-1. Download the agent for your VM, with `install.sh` or `install.ps1`, from
-   [Releases](https://github.com/Quantumite/vmmcp/releases). Or build it with `vm-agent/build.sh`, which
-   needs Go.
-2. [Install the agent](vm-agent/README.md#install) in the VM.
-3. [Set up the MCP server](mcp-server/README.md#set-up) and add it to your MCP client.
-
-## Status
-
-Early. KVM/QEMU on Linux is tested with real guests. Proxmox, Hyper-V, VMware Workstation and VirtualBox
-have code that was tested only against imitations, and nothing has run on real Windows yet. Each part's
-README lists exactly what was tested.
-
-## Safety
-
-This gives an LLM a shell on your virtual machines. Anyone who holds a VM's token can run commands there.
-Use VMs that you can afford to lose, keep tokens out of git, and read the Safety section of both READMEs.
+Bug reports, platform reports and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
+Report security problems privately, as [SECURITY.md](SECURITY.md) explains. Changes are listed in
+[CHANGELOG.md](CHANGELOG.md).
 
 ## Licence
 

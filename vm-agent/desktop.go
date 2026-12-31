@@ -124,6 +124,8 @@ type (
 	}
 	closeResult struct {
 		Programs []closedProgram `json:"programs"`
+		// Errors names the sessions whose helper could not close everything.
+		Errors []string `json:"errors,omitempty"`
 	}
 )
 

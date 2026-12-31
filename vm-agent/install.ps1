@@ -50,7 +50,7 @@ $tasks.Connect()
 $taskRoot = $tasks.GetFolder('\')
 function Test-HelperTask { try { [void]$taskRoot.GetTask($helperTask); $true } catch { $false } }
 
-function Register-HelperTask {
+function Register-HelperTask([string]$ServiceSid) {
   $def = $tasks.NewTask(0)
   $def.RegistrationInfo.Description = 'Runs programs on the signed-in user''s desktop for the vm-agent service, which starts it in one session at a time.'
   # Whoever is signed in, as themselves and without elevation. The name of S-1-5-32-545 depends on the language.
@@ -63,8 +63,11 @@ function Register-HelperTask {
   $a = $def.Actions.Create(0)
   $a.Path = $exe
   $a.Arguments = 'desktop-helper'
-  # Administrators and SYSTEM own it; LocalService may read, run and end it, nothing more.
-  [void]$taskRoot.RegisterTaskDefinition($helperTask, $def, 6, $null, $null, 4, 'D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;GRGX;;;LS)')
+  # Administrators and SYSTEM own it; the agent's service may read, run and end it, nothing more. Not
+  # LocalService: other services run as that account too, and could start the helper for themselves.
+  $sd = "D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;GRGX;;;$ServiceSid)"
+  $task = $taskRoot.RegisterTaskDefinition($helperTask, $def, 6, $null, $null, 4, $sd)
+  $task.SetSecurityDescriptor($sd, 0) # updating a task keeps its old descriptor otherwise
 }
 
 $svc = Get-Service $name -ErrorAction SilentlyContinue
@@ -86,10 +89,10 @@ if (-not $src) { throw "vm-agent-windows-$arch.exe is not beside this script." }
 New-Item $dir -ItemType Directory -Force | Out-Null
 Copy-Item $src $exe -Force
 
-# Lock the folder before the token is written into it. S-1-5-18 is SYSTEM,
-# S-1-5-32-544 Administrators and S-1-5-19 LocalService, in every language.
+# Lock the folder before the token is written into it. S-1-5-18 is SYSTEM and S-1-5-32-544
+# Administrators, in every language. The service gets its own access once it exists.
 New-Item $etc -ItemType Directory -Force | Out-Null
-Invoke-Checked icacls.exe @($etc, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-19:(OI)(CI)RX', '/q')
+Invoke-Checked icacls.exe @($etc, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', '/q')
 
 if (Test-Path $cfg) {
   Write-Host "Keeping the existing $cfg; the channel options were ignored."
@@ -102,7 +105,6 @@ if (Test-Path $cfg) {
 }
 $logs = Join-Path $etc 'logs'
 New-Item $logs -ItemType Directory -Force | Out-Null
-Invoke-Checked icacls.exe @($logs, '/grant', '*S-1-5-19:(OI)(CI)M', '/q')
 Invoke-Checked $exe @('check', '-config', $cfg)
 
 $conf = Get-Content $cfg -Raw | ConvertFrom-Json
@@ -125,6 +127,13 @@ if ($cim.StartName -ne $account) {
   $r = $cim | Invoke-CimMethod -MethodName Change -Arguments @{ StartName = $account; StartPassword = '' }
   if ($r.ReturnValue -ne 0) { throw "Could not set the service account: error $($r.ReturnValue)" }
 }
+# The service's own SID (NT SERVICE\vm-agent) is what may read the token, write the logs and start the
+# desktop helper. LocalService would do for the account it runs as, but every service that runs as
+# LocalService could then read the token, and through the agent act as SYSTEM or as any signed-in user.
+Invoke-Checked sc.exe @('sidtype', $name, 'unrestricted')
+$serviceSid = (New-Object Security.Principal.NTAccount "NT SERVICE\$name").Translate([Security.Principal.SecurityIdentifier]).Value
+Invoke-Checked icacls.exe @($etc, '/remove:g', '*S-1-5-19', '/grant', "*${serviceSid}:(OI)(CI)RX", '/q')
+Invoke-Checked icacls.exe @($logs, '/remove:g', '*S-1-5-19', '/grant', "*${serviceSid}:(OI)(CI)M", '/q')
 Invoke-Checked sc.exe @('failure', $name, 'reset=', '86400', 'actions=', 'restart/2000/restart/2000/restart/10000')
 Invoke-Checked sc.exe @('failureflag', $name, '1') # also restart after an error exit, such as an address not up yet
 
@@ -135,8 +144,8 @@ if ($conf.listen -and $AllowFrom) {
 } elseif ($conf.listen) {
   Write-Host 'Windows Firewall was not changed. Use -AllowFrom HOST-IP to let the host in.'
 }
+if ($Desktop -or (Test-HelperTask)) { Register-HelperTask $serviceSid } # an upgrade renews its access list
 if ($Desktop) {
-  Register-HelperTask
   Write-Warning ('Desktop helper on: whoever holds the agent''s token can now run programs as any user who signs in, ' +
     'on their screen. The built-in Administrator has no UAC filtering, so in that account they run with full rights. ' +
     'Remove it with -Uninstall, or delete the task \' + $helperTask + '.')

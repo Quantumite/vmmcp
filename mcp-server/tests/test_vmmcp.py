@@ -186,7 +186,9 @@ async def test_desktop_tools(env):
             assert s["programs"][0]["command"] == "notepad [redacted].txt"
             r = await ok(c, "close_program", vm=vm, handle="2-1", grace_s=0)
             assert r["programs"] == [{"handle": "2-1", "how": "killed", "exit_code": 0, "windows": []}]
-            assert (await ok(c, "close_program", vm=vm, handle="all"))["programs"][0]["how"] == "exited"
+            r = await ok(c, "close_program", vm=vm, handle="all")
+            assert r["programs"][0]["how"] == "exited"
+            assert r["errors"] == ["session 4: the helper sent a bad answer [redacted]"]
             assert "404" in await fails(c, "close_program", vm=vm, handle="9-9")
             assert "grace_s" in await fails(c, "close_program", vm=vm, handle="all", grace_s=61)
             assert "detach needs" in await fails(c, "run_command", vm=vm, command="notepad", detach=True)

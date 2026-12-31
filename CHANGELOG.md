@@ -16,8 +16,18 @@ config file.
 - A COM-port pipe that only administrators may open now says so, instead of "Is the VM running?", and a
   Hyper-V permission error says how to get the rights.
 
+- Windows agent: every service running as LocalService could read the agent's token, also when the
+  agent ran as LocalSystem, and so act as SYSTEM through it. The service now has its own SID
+  (`NT SERVICE\vm-agent`), and only that may read its folder. Run `install.ps1` again to upgrade.
+- Windows agent: a command that timed out because it waited on a dialog nobody could see now says so,
+  with `open_windows`: each window's program, title, text and buttons.
+
 ### Added
 
+- Windows: the desktop helper, with `install.ps1 -Desktop`. `run_command` with `session: "desktop"`
+  runs a command as the signed-in user, on their screen; `detach` keeps a program open and returns a
+  handle; `list_desktop` and `close_program` show and close those programs. It is off unless
+  installed, because whoever holds the token can then act as any user who signs in.
 - The agent logs a warning when it drops a damaged or incomplete frame.
 - [docs/hyperv.md](docs/hyperv.md): setting up Hyper-V with a Linux and a Windows guest, and what was
   tested. Hyper-V moves from experimental to tested.

@@ -40,7 +40,10 @@ def operate(op, token, path, body, executable=False):
             q = json.loads(body)
             if q["handle"] not in (None, "2-1"):
                 return _j(404, {"error": f"no such program: {q['handle']}"})
-            return _j(200, {"programs": [{"handle": "2-1", "how": "killed" if q["grace_s"] == 0 else "exited", "exit_code": 0, "windows": []}]})
+            answer = {"programs": [{"handle": "2-1", "how": "killed" if q["grace_s"] == 0 else "exited", "exit_code": 0, "windows": []}]}
+            if q["handle"] is None:
+                answer["errors"] = [f"session 4: the helper sent a bad answer {TOKEN}"]
+            return _j(200, answer)
         if op == "exec":
             q = json.loads(body)
             if q.get("detach"):

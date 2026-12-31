@@ -47,7 +47,7 @@ For the last one, first run `tests/e2e/build_guest.sh DIR` and `tests/e2e/build_
 minutes without KVM, so run it only after changing `frames.py` or the agent's stream code.
 
 On Windows the unit tests run a smaller set, plus a named pipe test that runs only there. They pass on
-Windows 11 with Python 3.14 (17 passed, 9 skipped). CI runs them on Linux and Windows for every push and
+Windows 11 with Python 3.14 (21 passed, 9 skipped). CI runs them on Linux and Windows for every push and
 pull request (`../.github/workflows/ci.yml`), along with the hooks, ty, the agent's tests and linters,
 the real-agent tier and the Hyper-V scripts.
 

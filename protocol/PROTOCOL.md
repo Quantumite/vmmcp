@@ -48,9 +48,10 @@ Which channel uses what:
   - Optional `"detach": true`, only with a desktop session: for a program that stays open. The
     command's output goes to `NUL`. The agent answers when one of its processes shows a window, when
     it exits, or at `timeout_s`, whichever is first, and reaching `timeout_s` does not kill it. If it
-    is still running, the answer adds `"handle": str` (unique while the agent runs), `"pid": int` and
+    is still running, the answer adds `"handle": str` (never given twice), `"pid": int` and
     `"windows": [str]` in the `open_windows` format, possibly empty; `exit_code` is null and
-    `timed_out` false. A program that has exited is answered as without `detach`.
+    `timed_out` false. A program that has exited is answered as without `detach`. A console
+    program shares the command's hidden console, so it needs `start "" program` for a window.
 - **put** takes raw bytes and returns JSON `{"bytes": int, "sha256": hex}`. Write to a temporary
   file beside the target and rename it when complete, so an interrupted put leaves nothing behind.
   The parent folder must exist, otherwise 404.
@@ -73,12 +74,15 @@ Which channel uses what:
   - First it asks: each visible top-level window of the program's processes gets `WM_CLOSE`, as if
     its X were clicked. Whatever still runs after `grace_s` (default 5, at most 60; 0 skips asking)
     is killed with the rest of its job.
-  - Returns `{"programs": [{"handle": str, "how": str, "exit_code": int|null, "windows": [str]}]}`.
+  - Returns `{"programs": [{"handle": str, "how": str, "exit_code": int|null, "windows": [str]}]}`,
+    and with `null` possibly `"errors": [str]`, one per session whose helper could not close
+    everything; the other sessions are closed all the same.
     `how` is `exited` (it closed when asked), `killed`, or `gone` (it had already exited). `windows`
     lists, in the `open_windows` format, what was still open when it was killed, such as a "save
     changes?" prompt.
   - If a helper does not answer within `grace_s` + 10 seconds, the agent ends its task (see
-    [Lifetime](#lifetime)) and every program of that helper is `killed`.
+    [Lifetime](#lifetime)), which ends every helper, and lists every program it knew of as `killed`.
+    A host that disconnects or gives up first ends nothing.
   - An unknown handle is 404.
 - All paths must be absolute, otherwise 400.
 - **Errors** use HTTP status numbers in both encodings, with JSON `{"error": str}`:
@@ -152,8 +156,8 @@ Send a frame in writes of at most 16 KiB, because one 64 KiB write did not get t
 
 ## Desktop helper (Windows)
 
-The Windows agent is a service running as LocalService (or LocalSystem, with `-FullControl`) in
-session 0, whose desktop nobody sees. To show a program to a signed-in user, the service has a second
+The Windows agent is the service `vm-agent`, running as LocalService (or LocalSystem, with
+`-FullControl`) in session 0, whose desktop nobody sees. To show a program to a signed-in user, the service has a second
 copy of itself, the helper, run in that user's session as that user, and passes it the requests that
 name a desktop session. `docs/hyperv.md` has the tests the design is based on.
 
@@ -163,8 +167,7 @@ filtering, so a helper in that account is a full administrator.
 
 ### Start
 
-`install.ps1 -Desktop` registers the task `\vmmcp-desktop-helper`, in the root folder, where the tests
-showed that LocalService can reach it:
+`install.ps1 -Desktop` registers the task `\vmmcp-desktop-helper`, in the root folder:
 
 - Action `"<install folder>\vm-agent.exe" desktop-helper`, with no other arguments.
 - Principal: the group `BUILTIN\Users` (S-1-5-32-545), logon type 4 (group), run level limited. It
@@ -172,8 +175,11 @@ showed that LocalService can reach it:
 - No time limit. Multiple instances: parallel. "Ignore new" applies to the whole task, not to each
   session, so a helper in one session would block the start in another. The service keeps to one
   helper per session itself (see the hello).
-- Security descriptor `D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;GRGX;;;LS)`: administrators and SYSTEM own it,
-  and LocalService may read, run and end it, nothing more.
+- Security descriptor `D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;GRGX;;;<service SID>)`: administrators and
+  SYSTEM own it, and the agent's service may read, run and end it, nothing more. The service SID is
+  `NT SERVICE\vm-agent`, which `install.ps1` turns on with `sc sidtype vm-agent unrestricted`. It is
+  not LocalService: other services run as that account, and could start helpers for themselves. For
+  the same reason only the service SID, not LocalService, may read the agent's folder and token.
 
 `health` reports `"desktop": true` when the agent finds this task. On a request for a session that
 has no helper:
@@ -196,16 +202,19 @@ is queued for a later sign-in. That is why step 1 comes first.
 ### Pipe
 
 - The service creates `\\.\pipe\vmmcp-desktop` when it starts, with `FILE_FLAG_FIRST_PIPE_INSTANCE`
-  and `PIPE_REJECT_REMOTE_CLIENTS`. Its access list is `D:P(A;;GA;;;OW)(A;;GA;;;LS)(A;;0x12018b;;;IU)`:
-  the owner (the service's account) and LocalService may do anything; INTERACTIVE (S-1-5-4) may read
+  and `PIPE_REJECT_REMOTE_CLIENTS`. Its access list is `D:P(A;;GA;;;OW)(A;;0x12018b;;;IU)`:
+  the owner (the service's account) may do anything; INTERACTIVE (S-1-5-4) may read
   and write (`FILE_GENERIC_READ | FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES`) but not create an instance
   of its own, since `GENERIC_WRITE` would include `FILE_CREATE_PIPE_INSTANCE`. The helper opens the
   pipe with exactly those rights. The descriptor names the service's own account as owner (`O:` and
-  its SID): without it, LocalSystem's objects belong to Administrators. If the name is taken, someone else holds it: the agent logs that and
-  works without a desktop (`health` omits `desktop`).
+  its SID): without it, LocalSystem's objects belong to Administrators. If the name is taken,
+  someone else holds it: the agent logs that and works without a desktop (`health` omits `desktop`).
 - The helper connects as a client. Before it sends anything, it checks that the pipe's owner is
-  LocalService (S-1-5-19) or LocalSystem (S-1-5-18), accounts an ordinary user cannot run as, and that
-  its server runs in session 0 (`GetNamedPipeServerSessionId`). Otherwise it exits.
+  LocalService (S-1-5-19) or LocalSystem (S-1-5-18), that its server runs in session 0
+  (`GetNamedPipeServerSessionId`), and that its server is the running `vm-agent` service:
+  `GetNamedPipeServerProcessId` must equal the process id that the service manager gives for it
+  (`QueryServiceStatusEx`, which any signed-in user may call). The owner alone would not do, since
+  many services share those accounts. Otherwise it exits.
 - Stream frames as in [Stream frames](#stream-frames) and the stream rules, without the token: both
   ends know each other from the system. The bearer token never reaches the helper.
 - **Hello.** The helper's first frame is a request with `op: "hello"` and the body
@@ -213,7 +222,8 @@ is queued for a later sign-in. That is why step 1 comes first.
   refuses to impersonate a pipe client before any data is read), the service impersonates the client
   (`ImpersonateNamedPipeClient`) and checks `GetNamedPipeClientSessionId`. It refuses with 403, then
   closes, unless the client's token has that user and session, the session is not 0, the version
-  equals its own, and no other helper (another `pid`) is connected for that session. Otherwise it
+  equals its own, and no other helper (another `pid`) is connected for that session, except one that
+  is exiting after a `close` of everything, which the new one replaces. Otherwise it
   answers 200 with `{"idle_s": number, "max_timeout_s": number, "max_output_bytes": int, "max_execs":
   int}`: the helper has no config file and takes the service's limits.
 - After the hello, the service sends requests (`exec`, `desktop`, `close`) and the helper answers
@@ -222,11 +232,15 @@ is queued for a later sign-in. That is why step 1 comes first.
   its own hello, before it runs the request, so a `close` can arrive while a command runs. At most
   `max_execs` + 1 connections. The service may drop a connection to abandon a request; the helper then
   kills that request's command and opens a new connection.
-- Handles are the helper's own numbers. The service gives the host `<session>-<number>`, such as
-  `2-1`, and passes the number back to that session's helper.
+- Handles are the helper's own numbers. The service gives the host `<session>-<tag>-<number>`, such
+  as `2-5f0c1a9e-1`, and passes the number back to that session's helper. The tag is random for each
+  helper, because the next helper numbers from 1 again: an old handle is then 404, never another
+  program.
 
 ### Running
 
+- Windows gives the helper, a console program, a console window when the task starts it. The helper
+  hides and frees it at once: nobody reads it, and closing it would end the helper and its programs.
 - `exec` runs as without a session, with the user's environment and, when `cwd` is null, the user's
   profile folder. An `interpreter` file goes in the user's temporary folder.
 - Every command gets its own job object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, and the helper
@@ -243,7 +257,9 @@ is queued for a later sign-in. That is why step 1 comes first.
 
 Nothing the helper started outlives it, and the helper never outlives the service:
 
-- `close` with `null`: the helper closes its programs as described, answers, and exits.
+- `close` with `null`: the helper closes its programs as described, answers, and exits, opening no
+  more connections. The service counts it as gone from then on, so the next request starts a new
+  helper at once, and the next hello for that session is the new helper's.
 - Idle: no program and no request for `idle_s` (default 600): it exits.
 - The pipe breaks, because the service stopped or restarted: it exits. The kill-on-close jobs end
   its programs.

@@ -104,7 +104,8 @@ def build(cfg: Config, manager: Manager | None = None) -> MCPServer:
         session from list_desktop when several users are signed in. Without detach, the command must end
         and whatever it leaves running is ended with it. With detach, for a program that stays open, the
         answer comes once it shows a window (or at timeout_s, which then does not kill it), with handle,
-        pid and windows; end it later with close_program. Without session, commands run in the agent's
+        pid and windows; end it later with close_program. A console program such as powershell or python
+        needs `start "" program` to get a window of its own. Without session, commands run in the agent's
         service account, where no window is ever seen."""
         return await vms.get(vm).exec(command, cwd, timeout(timeout_s), session=session, detach=detach)
 
@@ -136,7 +137,8 @@ def build(cfg: Config, manager: Manager | None = None) -> MCPServer:
         which also stops the desktop helpers. Each window first gets a close request, as if its X were
         clicked; whatever still runs after grace_s seconds (0 to 60) is killed. how says exited, killed
         or gone (it had already ended); windows lists what was still open when it was killed, such as a
-        save prompt. close_vm leaves programs running."""
+        save prompt. With "all", errors names any session whose helper could not close everything.
+        close_vm leaves programs running."""
         return await vms.get(vm).desktop_close(None if handle == "all" else handle, grace_s)
 
     @tool

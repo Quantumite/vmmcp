@@ -337,6 +337,20 @@ the enhanced session (session 3), first with the agent as LocalService and then 
     Administrators (`O:BA`), not SYSTEM, so the helper refused it. The agent now names its own
     account as the pipe's owner, and with that, step 11 passed the same way as LocalSystem.
 
+A review before pushing found that the helper and the token trusted the LocalService account, which
+many Windows services share, and a few close and restart bugs. After the fixes (dev8), on the same
+guest:
+
+13. The service runs with its own SID (`SERVICE_SID_TYPE: UNRESTRICTED`); the token and logs belong
+    to `NT SERVICE\vm-agent`, and the task grants run rights only to that SID. A scheduled task running
+    as LocalService could read neither the token (`TOKEN-DENIED`) nor start the helper
+    (`TASK-DENIED`). Before, it could do both. Updating a task kept its old descriptor until
+    `install.ps1` set it explicitly.
+14. Step 11 again, as LocalSystem and as LocalService. The helper's console window was gone (its
+    window title `N/A`). `start "" powershell` with `detach` showed its window and closed politely. A
+    request right after close-all started a new helper in under a second, and the first helper's
+    handle `3-<tag>-1` was 404 although the new helper also had a program 1.
+
 Still open:
 
 - A put over COM2 to a Windows file that the agent's account cannot replace sometimes ended as an

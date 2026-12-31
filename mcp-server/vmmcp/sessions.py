@@ -168,7 +168,11 @@ class Session:
             for p in data.get("programs") or []
             if isinstance(p, dict)
         ]
-        return {"programs": programs}
+        result: dict = {"programs": programs}
+        errors = data.get("errors")
+        if isinstance(errors, list) and errors:  # sessions whose helper could not close everything
+            result["errors"] = [self._clip(str(e))[0][:500] for e in errors[:10]]
+        return result
 
     def _clip(self, text: str) -> tuple[str, bool]:
         text, limit = redact(text, self.vm.secrets), self.cfg.max_output_chars

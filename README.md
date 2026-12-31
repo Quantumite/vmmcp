@@ -34,6 +34,7 @@ LLM  <-- MCP -->  vmmcp server  <-- network, serial port, vsock or guest tools -
 | `run_command` | A shell command, with exit code, stdout, stderr and a timeout |
 | `run_code` | Source code for an interpreter such as `python3` or `powershell` |
 | `put_file`, `pull_file` | Copy files in and out, checked by SHA-256 |
+| `list_desktop`, `close_program` | Windows guests: the signed-in users, and the programs opened on their screen |
 
 It reaches the agent over whatever the VM has: HTTPS, a serial port or virtio-serial, a named pipe,
 vsock, or the platform's own guest tools when the VM has neither network nor serial port.

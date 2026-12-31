@@ -28,9 +28,56 @@ var (
 	// The service runs as LocalService, or as LocalSystem after install.ps1 -FullControl.
 	serviceOwners         = []string{"S-1-5-19", "S-1-5-18"}
 	serviceSession uint32 = 0
+	// servicePID is the process id of the running vm-agent service. Other services share its
+	// account, so only this tells the agent's pipe from one that another service made.
+	servicePID = runningServicePID
 )
 
+var (
+	getNamedPipeServerProcessID = kernel32.NewProc("GetNamedPipeServerProcessId")
+	freeConsole                 = kernel32.NewProc("FreeConsole")
+	getConsoleWindow            = kernel32.NewProc("GetConsoleWindow")
+	showWindow                  = windows.NewLazySystemDLL("user32.dll").NewProc("ShowWindow")
+)
+
+// runningServicePID asks the service manager, which lets any signed-in user read
+// a service's status, for the agent's process id.
+func runningServicePID() (uint32, error) {
+	m, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CONNECT)
+	if err != nil {
+		return 0, err
+	}
+	defer windows.CloseServiceHandle(m)
+	name, _ := windows.UTF16PtrFromString(serviceName)
+	s, err := windows.OpenService(m, name, windows.SERVICE_QUERY_STATUS)
+	if err != nil {
+		return 0, err
+	}
+	defer windows.CloseServiceHandle(s)
+	var st windows.SERVICE_STATUS_PROCESS
+	var n uint32
+	if err := windows.QueryServiceStatusEx(s, windows.SC_STATUS_PROCESS_INFO, (*byte)(unsafe.Pointer(&st)),
+		uint32(unsafe.Sizeof(st)), &n); err != nil {
+		return 0, err
+	}
+	if st.CurrentState != windows.SERVICE_RUNNING || st.ProcessId == 0 {
+		return 0, errors.New("the service is not running")
+	}
+	return st.ProcessId, nil
+}
+
+// hideConsole drops the console window that Windows makes for a console program
+// started in a user's session. Nothing reads it, and closing it would end the
+// helper and every program it started.
+func hideConsole() {
+	if w, _, _ := getConsoleWindow.Call(); w != 0 {
+		_, _, _ = showWindow.Call(w, 0) // SW_HIDE
+	}
+	_, _, _ = freeConsole.Call()
+}
+
 func runDesktopHelper() error {
+	hideConsole()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	return runHelper(ctx, desktopPipe, slog.New(slog.DiscardHandler))
@@ -191,6 +238,17 @@ func checkServer(pipe windows.Handle) error {
 	if session != serviceSession {
 		return fmt.Errorf("the pipe server runs in session %d, not the service's", session)
 	}
+	var pid uint32
+	if r, _, err := getNamedPipeServerProcessID.Call(uintptr(pipe), uintptr(unsafe.Pointer(&pid))); r == 0 {
+		return fmt.Errorf("cannot read the pipe server's process id: %w", err)
+	}
+	want, err := servicePID()
+	if err != nil {
+		return fmt.Errorf("cannot find the %s service: %w", serviceName, err)
+	}
+	if pid != want {
+		return fmt.Errorf("the pipe server is process %d, not the %s service (%d)", pid, serviceName, want)
+	}
 	return nil
 }
 
@@ -277,7 +335,9 @@ func (h *desktopHelper) serve(conn io.ReadWriteCloser) {
 // service has gone, and so does the helper.
 func (h *desktopHelper) spare() {
 	h.mu.Lock()
-	if h.dialing || h.conns >= h.maxConns {
+	// Once it has answered a close of everything it is leaving, and the service
+	// takes a new hello for a new helper.
+	if h.dialing || h.exitAfter || h.conns >= h.maxConns {
 		h.mu.Unlock()
 		return
 	}

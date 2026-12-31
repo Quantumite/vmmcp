@@ -49,7 +49,9 @@ With no channel option, only `oneshot` is set up and no service runs.
 
 The agent starts as a limited account (`vm-agent` on Linux, LocalService on Windows). Add
 `--full-control` or `-FullControl` to run it as root or LocalSystem, which the LLM needs in order to
-install software or change system settings.
+install software or change system settings. Either way the service has its own SID,
+`NT SERVICE\vm-agent`, and only that, SYSTEM and administrators may read the token: other services that
+run as LocalService may not.
 
 On Windows, the service's desktop is invisible: nothing it starts is ever seen. `-Desktop` adds a
 helper that the service starts in a signed-in user's session, as that user, so the LLM can open a

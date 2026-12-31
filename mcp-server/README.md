@@ -12,6 +12,12 @@ to the small VM agent in each guest, on KVM/QEMU, Proxmox, Hyper-V, VMware Works
 | `run_command` | Shell command: exit code, stdout, stderr, timed_out, truncated |
 | `run_code` | Source code for an interpreter such as python3 or powershell |
 | `put_file`, `pull_file` | Copy a file in or out, checked by SHA-256. `executable` makes a program ready to run |
+| `list_desktop` | Windows guests with the desktop helper: signed-in users, and the programs started with `detach` |
+| `close_program` | Close one of those programs, or all: asks its windows first, then kills what is left |
+
+`run_command` and `run_code` take `session`: `"desktop"` (or a session id) runs the command as the
+signed-in user, on their screen, where the agent was installed with `install.ps1 -Desktop`.
+`run_command` also takes `detach`, for a program that stays open.
 
 ## Set up
 

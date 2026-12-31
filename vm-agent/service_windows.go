@@ -42,7 +42,7 @@ func (s *winService) Execute(_ []string, reqs <-chan svc.ChangeRequest, status c
 func runService(run func(context.Context) error) error {
 	if is, err := svc.IsWindowsService(); err == nil && is {
 		s := &winService{run: run}
-		if err := svc.Run("vm-agent", s); err != nil {
+		if err := svc.Run(serviceName, s); err != nil {
 			return err
 		}
 		return s.err

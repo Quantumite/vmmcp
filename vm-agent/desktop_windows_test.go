@@ -40,16 +40,17 @@ func newDeskTest(t *testing.T) *deskTest {
 	set := func(restore func()) { saved = append(saved, restore) }
 	{
 		p, o, s, r, w := desktopPipe, serviceOwners, serviceSession, refuseSession0, helperStartWait
-		i, st, e, l := helperTaskInstalled, startHelperTask, endHelperTask, listSessions
+		i, st, e, l, sp := helperTaskInstalled, startHelperTask, endHelperTask, listSessions, servicePID
 		set(func() {
 			desktopPipe, serviceOwners, serviceSession, refuseSession0, helperStartWait = p, o, s, r, w
-			helperTaskInstalled, startHelperTask, endHelperTask, listSessions = i, st, e, l
+			helperTaskInstalled, startHelperTask, endHelperTask, listSessions, servicePID = i, st, e, l, sp
 		})
 	}
 	desktopPipe = `\\.\pipe\vmmcp-desktop-test-` + newID()
 	serviceOwners = []string{tu.User.Sid.String()}
 	serviceSession = d.session
 	refuseSession0 = false
+	servicePID = func() (uint32, error) { return windows.GetCurrentProcessId(), nil } // the test is the service
 	helperStartWait = 5 * time.Second
 	helperTaskInstalled = func() bool { return true }
 	endHelperTask = func() {}
@@ -205,6 +206,39 @@ func TestDesktopHelperRefusesStranger(t *testing.T) {
 	d := newDeskTest(t)
 	serviceOwners = []string{"S-1-5-19"} // the test's pipe belongs to the test's account
 	d.json(t, "exec", deskJSON("echo x", 10, false), 409, nil)
+}
+
+// The right owner is not enough: other services share the account, so the
+// helper also wants the pipe's server to be the service's own process.
+func TestDesktopHelperRefusesOtherProcess(t *testing.T) {
+	d := newDeskTest(t)
+	servicePID = func() (uint32, error) { return windows.GetCurrentProcessId() + 4, nil }
+	d.json(t, "exec", deskJSON("echo x", 10, false), 409, nil)
+}
+
+// A command right after close-all gets a new helper at once, not an error or a
+// wait for the old one to be forgotten, and the new helper's handles do not
+// match the old ones.
+func TestDesktopRightAfterCloseAll(t *testing.T) {
+	d := newDeskTest(t)
+	var first, second detachAnswer
+	d.json(t, "exec", deskJSON("ping -n 60 127.0.0.1", 1, true), 200, &first)
+	d.json(t, "close", []byte(`{"handle": null, "grace_s": 0}`), 200, nil)
+	var e execResult
+	start := time.Now()
+	d.json(t, "exec", deskJSON("echo again", 20, false), 200, &e)
+	if *e.ExitCode != 0 || d.starts.Load() != 2 {
+		t.Fatalf("%+v, %d starts", e, d.starts.Load())
+	}
+	if took := time.Since(start); took > 2500*time.Millisecond { // the old helper is forgotten only after 3 s
+		t.Fatalf("the new helper took %v", took)
+	}
+	d.json(t, "exec", deskJSON("ping -n 60 127.0.0.1", 1, true), 200, &second)
+	if first.Handle == second.Handle {
+		t.Fatalf("handle %s was given twice", first.Handle)
+	}
+	d.json(t, "close", []byte(`{"handle": "`+first.Handle+`"}`), 404, nil)
+	d.json(t, "close", []byte(`{"handle": "`+second.Handle+`", "grace_s": 0}`), 200, nil)
 }
 
 // Polite close: the program's window gets WM_CLOSE and the program exits.

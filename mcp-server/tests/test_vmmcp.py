@@ -2,6 +2,7 @@ import asyncio
 import base64
 import dataclasses
 import os
+import shutil
 import socket
 import stat
 import sys
@@ -12,7 +13,7 @@ from pathlib import Path
 import pytest
 from fake_tools import Proxmox, proxmox
 from mcp import Client, StdioServerParameters
-from stub_agent import TOKEN, Http, Stream, TcpStream, serve
+from stub_agent import SENT, TOKEN, Http, Stream, TcpStream, serve
 
 from vmmcp import config, frames, locate, procs
 from vmmcp.errors import VmError
@@ -219,6 +220,75 @@ async def test_secrets_and_big_results(env):
         for bad in ("../x", "/etc/passwd", "."):
             assert "inside transfer_dir" in await fails(c, "put_file", vm="network", path="/x", local_file=bad)
         assert "exactly one" in await fails(c, "put_file", vm="network", path="/x")
+
+
+@pytest.mark.parametrize("vm", ALL)
+async def test_an_answer_over_the_limit_is_refused_on_every_channel(env, vm):
+    (env / "vms.toml").write_text((env / "vms.toml").read_text().replace("[server]", "[server]\nmax_file_bytes = 200000"))
+    (env / "fits").write_bytes(b"x" * 200_000)
+    (env / "big").write_bytes(b"x" * 400_000)
+    async with Client(build(config.load(env / "vms.toml"))) as c:
+        await ok(c, "open_vm", vm=vm)
+        await ok(c, "pull_file", vm=vm, path=str(env / "fits"), save_as="fits")
+        # A shared folder is read by this server itself, which stops at the limit in its own words.
+        want = "the file is over the 200000 byte limit" if vm == "shared" else "the agent's answer is over"
+        assert want in await fails(c, "pull_file", vm=vm, path=str(env / "big"), save_as="big")
+        assert not (env / "transfer" / "big").exists()
+        assert (await ok(c, "run_command", vm=vm, command="echo again"))["stdout"].strip() == "again"
+    (env / "transfer" / "fits").unlink()
+    assert not os.listdir(env / "guest") and not os.listdir(env / "share") and not os.listdir(env / "tmp")
+
+
+@pytest.mark.skipif(WINDOWS, reason="the imitated guest runs /bin/sh")
+@pytest.mark.parametrize("vm", ["kvm", "proxmox"])
+async def test_qemu_guest_agent_requests_go_into_a_private_folder(env, vm, monkeypatch):
+    """The QEMU guest agent makes files that every user of the guest can read, and a request holds the token."""
+    from vmmcp import channels
+
+    private = env / "run" / "vmmcp"
+    (env / "run").mkdir()
+    monkeypatch.setattr(channels, "PRIVATE_DIR", str(private))
+    (env / "vms.toml").write_text((env / "vms.toml").read_text().replace(f'guest_temp_dir = "{env}/guest"', ""))
+    async with Client(build(config.load(env / "vms.toml"))) as c:
+        await ok(c, "open_vm", vm=vm)  # the first request finds no folder, makes it and goes again
+        assert private.stat().st_mode & 0o777 == 0o700
+        assert (await ok(c, "run_command", vm=vm, command="echo one"))["stdout"].strip() == "one"
+        shutil.rmtree(private)  # the guest restarted: /run is empty again
+        assert (await ok(c, "run_command", vm=vm, command="echo two"))["stdout"].strip() == "two"
+        await ok(c, "put_file", vm=vm, path=str(env / "big"), content_base64=base64.b64encode(os.urandom(200_000)).decode())
+    assert not os.listdir(private) and not os.listdir(env / "guest") and not os.listdir(env / "tmp")
+    # Where the folder cannot be made, the request is refused: it never falls back to a shared folder.
+    shutil.rmtree(private)
+    (env / "run").rmdir()
+    (env / "run").write_text("not a folder")
+    async with Client(build(config.load(env / "vms.toml"))) as c:
+        assert "guest_temp_dir" in await fails(c, "open_vm", vm=vm)
+
+
+async def test_an_answer_that_never_ends_is_cut_off(tmp_path, monkeypatch):
+    """The guest is not trusted: an agent that keeps sending must not fill this machine's memory."""
+    monkeypatch.setenv("T", TOKEN)
+    http = serve(ThreadingHTTPServer(("127.0.0.1", 0), type("EndlessHttp", (Http,), {"endless": True})))
+    tcp = serve(TcpStream(("127.0.0.1", 0), type("EndlessStream", (Stream,), {"endless": True})))
+    text = "[server]\nmax_file_bytes = 200000\n"
+    for name, channel in (
+        ("http", f'type = "network"\nurl = "http://127.0.0.1:{http.server_port}"'),
+        ("stream", f'type = "pipe"\nendpoint = "tcp:127.0.0.1:{tcp.server_address[1]}"'),
+    ):
+        text += f'[vms.{name}]\nplatform = "kvm"\nguest_os = "linux"\ntoken_env = "T"\n[vms.{name}.channel]\n{channel}\n'
+    (tmp_path / "vms.toml").write_text(text)
+    SENT.update(http=0, stream=0)
+    try:
+        async with Client(build(config.load(tmp_path / "vms.toml"))) as c:
+            for vm in ("http", "stream"):
+                await ok(c, "open_vm", vm=vm)
+                assert "max_file_bytes limit of 200000" in await asyncio.wait_for(fails(c, "pull_file", vm=vm, path="/any"), 20)
+                assert (await ok(c, "run_command", vm=vm, command="echo again"))["stdout"].strip() == "again"
+                assert 200_000 < SENT[vm] < 8_000_000  # it was stopped near the limit, not much later
+    finally:
+        for s in (http, tcp):
+            s.shutdown()
+            s.server_close()
 
 
 async def test_open_and_close_errors(env, monkeypatch):

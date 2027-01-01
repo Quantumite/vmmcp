@@ -16,7 +16,7 @@ import zlib
 
 import httpx
 
-from .errors import VmError
+from .errors import AnswerTooLarge, VmError
 
 MAGIC = b"VMA1"
 MAX_HEADER = 16 * 1024
@@ -25,6 +25,8 @@ ACK_TIMEOUT: float = 30  # PROTOCOL.md, stream rule 7
 STALL = 15  # rule 6: a virtual serial port can pause for seconds
 RECONNECT = 3
 WRITE = 16 * 1024  # some vsock drivers lose larger writes
+# A request extension: the most bytes of answer that the caller accepts. Transports stop reading there.
+MAX_ANSWER = "vmmcp_max_answer"
 
 OPS = {
     ("GET", "/health"): "health",
@@ -226,6 +228,7 @@ class StreamTransport(httpx.AsyncBaseTransport):
                     raise httpx.ReadError("the transfer lost its place")
         header, data = answer or await self._receive(rid, wait)
         status, parts, seq = header.get("status"), [data], 0
+        limit, total = request.extensions.get(MAX_ANSWER), len(data)
         while header.get("more"):
             await self._send({"v": 1, "id": rid, "ack": seq})
             header, data = await self._receive(rid, ACK_TIMEOUT)
@@ -233,6 +236,10 @@ class StreamTransport(httpx.AsyncBaseTransport):
             if header.get("seq") != seq:
                 raise httpx.ReadError("the transfer lost its place")
             parts.append(data)
+            total += len(data)
+            if limit is not None and total > limit:
+                await self.aclose()  # the agent gives up when no ack comes, or at the next request
+                raise AnswerTooLarge(limit)
         if not isinstance(status, int) or not 200 <= status <= 599:
             raise httpx.ReadError("the agent sent a bad status")
         return httpx.Response(status, content=b"".join(parts))

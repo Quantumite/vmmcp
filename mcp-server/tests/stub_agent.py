@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from vmmcp import frames  # noqa: E402
 
 TOKEN = "stub-token-7f3a"
+SENT = {"http": 0, "stream": 0}  # bytes of answer that an endless agent got out before the host hung up
 
 
 def _j(status, data):
@@ -90,13 +91,27 @@ def operate(op, token, path, body, executable=False):
 
 
 class Http(BaseHTTPRequestHandler):
+    """Set endless to answer every get with a body that never ends, as a hostile guest could."""
+
     protocol_version = "HTTP/1.1"
+    endless = False
 
     def _do(self):
         url = urlsplit(self.path)
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         op = frames.OPS.get((self.command, url.path))
         token = self.headers.get("Authorization", "").removeprefix("Bearer ")
+        if self.endless and op == "get":
+            self.send_response(200)
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            try:
+                while True:
+                    self.wfile.write(b"10000\r\n" + b"x" * 65536 + b"\r\n")
+                    SENT["http"] += 65536
+            except OSError:
+                self.close_connection = True
+                return
         status, data, extra = operate(op, token, parse_qs(url.query).get("path", [""])[0], body, "executable=true" in url.query)
         self.send_response(status)
         for k, v in {**extra, "Content-Length": str(len(data))}.items():
@@ -111,9 +126,11 @@ class Http(BaseHTTPRequestHandler):
 
 
 class Stream(socketserver.BaseRequestHandler):
-    """Serves frames. Set noise to send rubbish and an echo of the request first, like a bad serial line."""
+    """Serves frames. Set noise to send rubbish and an echo of the request first, like a bad serial line.
+    Set endless to answer every get with frames that never end, as a hostile guest could."""
 
     noise = False
+    endless = False
 
     def _next(self):
         while not (frame := self.dec.next()):
@@ -143,6 +160,12 @@ class Stream(socketserver.BaseRequestHandler):
             send(frames.encode({"v": 1, "id": rid, "ack": header["seq"]}))
             header, body = self._next()
             parts.append(body)
+        if self.endless and first["op"] == "get":
+            for seq in range(1 << 30):
+                send(frames.encode({"v": 1, "id": rid, "status": 200, "seq": seq, "more": True}, b"x" * frames.MAX_BODY))
+                SENT["stream"] += frames.MAX_BODY
+                while self._next()[0].get("ack") != seq:  # EOFError once the host has hung up
+                    pass
         status, data, _ = operate(first["op"], first["token"], first.get("path"), b"".join(parts), first.get("executable", False))
         chunks = [data[i : i + frames.MAX_BODY] for i in range(0, len(data), frames.MAX_BODY)] or [b""]
         for seq, chunk in enumerate(chunks):

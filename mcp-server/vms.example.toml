@@ -18,7 +18,7 @@
 # max_timeout_s = 3600
 # max_output_chars = 100000     # longer results are cut in the middle
 # max_inline_bytes = 262144     # larger pulls must go to transfer_dir
-# max_file_bytes = 104857600    # larger files are refused
+# max_file_bytes = 104857600    # larger files are refused, and so is a larger answer from an agent
 
 # --- KVM/QEMU through libvirt, over a virtio-serial port ---------------------------------
 [vms.kvm-dev]
@@ -75,7 +75,11 @@ type = "guest_tools"
 username = "me"                  # a login inside the guest
 password_env = "UBUNTU_GUEST_PASSWORD"
 # agent_path = "/usr/local/bin/vm-agent"
-# guest_temp_dir = "/tmp"
+# Where a request is put in the guest before the agent reads and deletes it. It holds the token,
+# so other users of the guest must not be able to read the folder. Without this setting it is
+# /run/vmmcp (made for root only) through the QEMU guest agent, /tmp otherwise on Linux, and
+# C:\Windows\Temp on Windows.
+# guest_temp_dir = "/home/me/.vmmcp"
 
 [vms.ubuntu.shared_folder]       # optional, any channel; put and pull only
 host_path = "/home/me/vm-share"

@@ -23,7 +23,8 @@ it first, then both sides. Paths and commands below are relative to this folder.
 - Tokens and passwords never go into results, errors, logs or a public process list. Pass values to
   scripts through the environment or stdin, never by building script text.
 - Raise `VmError` for failures the LLM should read. Anything else reaches it as a bare "Error executing tool".
-- The guest is not trusted: see `_read_plain` for the shared folder.
+- The guest is not trusted: see `_read_plain` for the shared folder, and `MAX_ANSWER` for how much
+  of an agent's answer is read. A guest tools request holds the token: see `PRIVATE_DIR`.
 - Never assume that the guest has the host's OS or processor.
 - Run a platform's tool through `locate.tool`, never by a bare name: MCP clients may drop PATH.
 - Temporary files are always deleted, on failure too.

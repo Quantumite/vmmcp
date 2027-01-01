@@ -16,7 +16,8 @@ import httpx
 
 from .channels import Channel, channel_for
 from .config import Config, SharedFolder, Vm
-from .errors import VmError
+from .errors import AnswerTooLarge, VmError
+from .frames import MAX_ANSWER
 from .procs import redact
 from .providers import VmProvider, provider_for
 
@@ -33,13 +34,12 @@ class Session:
         self._turn = asyncio.Lock() if channel.one_at_a_time else contextlib.nullcontext()
 
     async def _call(self, method: str, path: str, *, timeout: float, **kw) -> httpx.Response:
-        headers = {"Authorization": f"Bearer {self.vm.token}"}
         deadline = time.monotonic() + RECONNECT
         try:
             async with self._turn:
                 while True:
                     try:
-                        r = await self.client.request(method, path, headers=headers, timeout=httpx.Timeout(timeout, connect=10), **kw)
+                        r = await self._read(method, path, timeout, kw)
                         break
                     except httpx.ConnectError as e:
                         # Nothing was sent, so trying again cannot run a command twice. The agent may be restarting.
@@ -61,6 +61,30 @@ class Session:
                 detail = "no details"
             raise VmError(f"the agent on {self.vm.name} answered {r.status_code}: {redact(detail, self.vm.secrets)}")
         return r
+
+    async def _read(self, method: str, path: str, timeout: float, kw: dict) -> httpx.Response:
+        """One request and its whole answer, which may not be larger than the largest file allowed.
+        The agent is in the guest: it must not decide how much of this machine's memory an answer takes."""
+        limit = self.cfg.max_file_bytes
+        # identity: the agent never compresses, and a compressed answer could unpack to any size.
+        headers = {"Authorization": f"Bearer {self.vm.token}", "Accept-Encoding": "identity"}
+        request = self.client.stream(
+            method, path, headers=headers, timeout=httpx.Timeout(timeout, connect=10), extensions={MAX_ANSWER: limit}, **kw
+        )
+        async with request as r:
+            declared = r.headers.get("Content-Length", "")
+            if r.headers.get("Content-Encoding", "identity") != "identity":
+                raise VmError(f"the agent on {self.vm.name} compressed its answer, which the protocol does not allow")
+            if declared.isdigit() and int(declared) > limit:
+                raise AnswerTooLarge(limit)
+            parts, total = [], 0
+            async for chunk in r.aiter_bytes():
+                parts.append(chunk)
+                total += len(chunk)
+                if total > limit:
+                    raise AnswerTooLarge(limit)
+        keep = {k: r.headers[k] for k in ("X-Content-SHA256",) if k in r.headers}
+        return httpx.Response(r.status_code, headers=keep, content=b"".join(parts))
 
     @staticmethod
     def _json(r: httpx.Response) -> dict:

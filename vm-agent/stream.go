@@ -301,22 +301,20 @@ func (c *streamConn) run(r *streamReq, h frameHeader, body *io.PipeReader) {
 		if _, err = io.Copy(io.Discard, body); err == nil {
 			v, err = c.a.desktopOp(r.ctx)
 		}
-	case "close":
-		var b []byte
-		if b, err = io.ReadAll(io.LimitReader(body, maxJSONBody)); err == nil {
-			v, err = c.a.closeOp(r.ctx, b)
-		}
-	case "exec", "copy":
+	case "exec", "copy", "close":
 		var b []byte
 		if b, err = io.ReadAll(io.LimitReader(body, maxJSONBody+1)); err != nil {
 			break
 		}
-		if len(b) > maxJSONBody {
+		switch {
+		case len(b) > maxJSONBody:
 			err = errf(413, "the request is too large")
-		} else if op == "exec" {
+		case op == "exec":
 			v, err = c.a.exec(r.ctx, b, &attrs)
-		} else {
+		case op == "copy":
 			v, err = c.a.copy(b, &attrs)
+		default:
+			v, err = c.a.closeOp(r.ctx, b)
 		}
 	case "put":
 		attrs = append(attrs, "path", path)

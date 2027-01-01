@@ -106,7 +106,7 @@ func (a *Agent) httpHandler() http.Handler {
 				panic(http.ErrAbortHandler)
 			}
 		default:
-			reply(nil, errf(404, "no such operation: %s", op))
+			reply(nil, errf(400, "no such operation: %s", op))
 		}
 	})
 }

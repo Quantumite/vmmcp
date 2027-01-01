@@ -590,3 +590,35 @@ func TestVMSerial(t *testing.T) {
 		})
 	}
 }
+
+// An unknown operation and an oversized JSON body get the same status over
+// HTTP and over a stream (PROTOCOL.md, "Operations").
+func TestEncodingsAgreeOnErrors(t *testing.T) {
+	big := bytes.Repeat([]byte("x"), maxJSONBody+1)
+	a, _ := testAgent(t)
+	srv := httptest.NewServer(a.httpHandler())
+	defer srv.Close()
+	post := func(method, route string, body []byte) int {
+		req, _ := http.NewRequest(method, srv.URL+route, bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+testToken)
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if st := post("GET", "/nonsense", nil); st != 400 {
+		t.Errorf("http unknown operation: %d, want 400", st)
+	}
+	if st := post("POST", "/desktop/close", big); st != 413 {
+		t.Errorf("http close over the limit: %d, want 413", st)
+	}
+	s := startStream(t, a)
+	if st, b := s.call("nonsense", "", testToken, nil); st != 400 {
+		t.Errorf("stream unknown operation: %d %s, want 400", st, b)
+	}
+	if st, b := s.call("close", "", testToken, big); st != 413 {
+		t.Errorf("stream close over the limit: %d %s, want 413", st, b)
+	}
+}

@@ -17,6 +17,12 @@ config file.
   [docs/desktop-helper.md](docs/desktop-helper.md). The smoke test client is now
   `mcp-server/tests/e2e/smoke.py`.
 
+### Fixed
+
+- Agent: an unknown operation is 400 over HTTP too, as over a serial port or vsock (it was 404, which
+  means a missing file or handle), and a `close` body over 4 MiB is 413 over a stream too (it was a
+  confusing 400). `protocol/PROTOCOL.md` now says so.
+
 ## [0.2.0] - 2027-01-01
 
 Hyper-V, VirtualBox and VMware Workstation are now tested with real Linux and Windows guests, and the

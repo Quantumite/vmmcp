@@ -92,7 +92,8 @@ Which channel uses what:
   400 bad request, 401 bad token, 403 permission denied, 404 no such file or handle,
   409 no such desktop (nobody signed in, several users and no session id, or the helper did not
   start), 413 too large, 429 too many commands at once, 500 anything else, 501 no desktop on this
-  guest (Linux, or the helper task is not installed).
+  guest (Linux, or the helper task is not installed). An unknown operation, or an HTTP method and
+  path that name none, is 400.
 - The token goes with every request: `Authorization: Bearer <token>` in HTTP, `token` in a stream.
   Never log it and never put it in an error.
 

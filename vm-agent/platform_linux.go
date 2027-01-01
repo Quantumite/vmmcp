@@ -109,9 +109,9 @@ func (linuxPlatform) ExitCode(s *os.ProcessState) int {
 }
 
 // keepOwner stops a put by root from taking over another user's file.
-func (linuxPlatform) KeepOwner(path string, old fs.FileInfo) {
+func (linuxPlatform) KeepOwner(f *os.File, old fs.FileInfo) {
 	if st, ok := old.Sys().(*syscall.Stat_t); ok {
-		_ = os.Chown(path, int(st.Uid), int(st.Gid)) // only root can, and only root needs to
+		_ = f.Chown(int(st.Uid), int(st.Gid)) // only root can, and only root needs to
 	}
 }
 

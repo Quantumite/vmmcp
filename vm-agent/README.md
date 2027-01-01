@@ -111,7 +111,8 @@ For Linux guests on KVM/QEMU. Install with `--vsock 8765`. Give the VM a vsock d
 
 The host needs the `vhost_vsock` module (`/dev/vhost-vsock`). It then connects to CID 42, port 8765.
 The agent accepts only the host, not programs in the VM or other VMs, and still asks for the token.
-Several connections can be open at once. Windows guests and Hyper-V sockets are not supported yet:
+Several connections can be open at once. One that sends no request with the right token within 10
+seconds is closed, so that other users of the host cannot use them all up. Windows guests and Hyper-V sockets are not supported yet:
 `ListenVsock` in `vsock_windows.go` is the place to add them.
 
 ## Settings

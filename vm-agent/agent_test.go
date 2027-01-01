@@ -622,3 +622,47 @@ func TestEncodingsAgreeOnErrors(t *testing.T) {
 		t.Errorf("stream close over the limit: %d %s, want 413", st, b)
 	}
 }
+
+// A frame with a bad token is refused and changes nothing: whoever can write to
+// the channel must not be able to end a command without the token.
+func TestBadTokenLeavesTheRunningRequestAlone(t *testing.T) {
+	a, _ := testAgent(t)
+	h := startStream(t, a)
+	send := func(id, op, token string, body []byte) {
+		seq, more := 0, false
+		if _, err := h.rw.Write(encodeFrame(frameHeader{V: 1, ID: id, Op: op, Token: token, Seq: &seq, More: &more}, body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	running, intruder := newID(), newID()
+	send(running, "exec", testToken, execJSON(onWindows("ping -n 3 127.0.0.1 >nul", "sleep 1"), 20))
+	time.Sleep(200 * time.Millisecond)
+	send(intruder, "health", "not-the-token", nil)
+	if f := h.next(intruder, 5*time.Second); f.h.Status != 401 {
+		t.Fatalf("bad token: %+v", f.h)
+	}
+	f := h.next(running, 15*time.Second)
+	var r execResult
+	if json.Unmarshal(f.body, &r); f.h.Status != 200 || r.ExitCode == nil || *r.ExitCode != 0 {
+		t.Fatalf("the command did not finish: %+v %s", f.h, f.body)
+	}
+}
+
+// Without the token, a caller gets its 401 at once and the connection closes,
+// also when it announced a body and never sent it.
+func TestBadTokenClosesTheHTTPConnection(t *testing.T) {
+	a, _ := testAgent(t)
+	srv := httptest.NewServer(a.httpHandler())
+	defer srv.Close()
+	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	fmt.Fprint(conn, "PUT /files?path=/x HTTP/1.1\r\nHost: vm\r\nAuthorization: Bearer not-the-token\r\nContent-Length: 1000\r\n\r\n")
+	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	b, err := io.ReadAll(conn) // ends when the agent hangs up
+	if err != nil || !bytes.HasPrefix(b, []byte("HTTP/1.1 401")) {
+		t.Fatalf("%v %q", err, b)
+	}
+}

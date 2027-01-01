@@ -92,15 +92,27 @@ function Assert-Owner([string]$Path, [string[]]$Allowed) {
   $owner = (Get-Acl -LiteralPath $Path).GetOwner([Security.Principal.SecurityIdentifier])
   if ($owner.Value -notin $Allowed) {
     $who = try { $owner.Translate([Security.Principal.NTAccount]).Value } catch { $owner.Value }
-    throw "$Path belongs to $who, not to an administrator. Look at what is in it, remove it, and run this again."
+    throw ("$Path belongs to $who, not to an administrator. Look at what is in it, remove it, and run this again. " +
+      "If you trust what is there, give it to the Administrators group first: icacls `"$Path`" /setowner *S-1-5-32-544")
   }
 }
 
-# The config folder and what is in it. What an earlier install left is an administrator's, or
-# LocalService's (S-1-5-19) where the service wrote it.
+# Whoever owns a folder can change its access list whatever the list says, and a list that is only
+# added to keeps what others put there before. So the list is written whole.
+function Set-LockedAccess([string]$Path) {
+  $sd = New-Object Security.AccessControl.DirectorySecurity
+  # The access list alone. Set-Acl, or this without naming the section, also writes the owner and
+  # the audit list, which needs a privilege that even an elevated session may not hold.
+  $sd.SetSecurityDescriptorSddlForm('D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)', [Security.AccessControl.AccessControlSections]::Access)
+  if ($PSVersionTable.PSEdition -eq 'Core') { [IO.FileSystemAclExtensions]::SetAccessControl((New-Object IO.DirectoryInfo $Path), $sd) }
+  else { [IO.Directory]::SetAccessControl($Path, $sd) }
+}
+
+# The config folder and what is in it. An install makes all of it as an administrator: the service
+# only ever wrote inside logs.
 function Assert-ConfigFolder {
   Assert-Owner $etc $owners
-  Get-ChildItem -LiteralPath $etc -Force | ForEach-Object { Assert-Owner $_.FullName ($owners + 'S-1-5-19') }
+  Get-ChildItem -LiteralPath $etc -Force | ForEach-Object { Assert-Owner $_.FullName $owners }
 }
 
 # Before anything is stopped or replaced.
@@ -127,10 +139,12 @@ Copy-Item $src $exe -Force
 
 # The folder is locked before the token is written into it. The service gets its own access once it
 # exists. The check runs again, also on a folder made just now: someone may have got in first, and
-# after the lock nobody else can add to it.
+# after the lock nobody else can add to it. The Administrators group takes the folder over: it may
+# have been made by this account without elevation, and programs that run so must not keep it.
 if (-not (Test-Path -LiteralPath $etc)) { New-LockedFolder $etc }
 Assert-Owner $etc $owners
-Invoke-Checked icacls.exe @($etc, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', '/q')
+Invoke-Checked icacls.exe @($etc, '/setowner', '*S-1-5-32-544', '/q')
+Set-LockedAccess $etc
 Assert-ConfigFolder
 
 if (Test-Path $cfg) {

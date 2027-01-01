@@ -660,9 +660,16 @@ func TestBadTokenClosesTheHTTPConnection(t *testing.T) {
 	}
 	defer conn.Close()
 	fmt.Fprint(conn, "PUT /files?path=/x HTTP/1.1\r\nHost: vm\r\nAuthorization: Bearer not-the-token\r\nContent-Length: 1000\r\n\r\n")
-	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-	b, err := io.ReadAll(conn) // ends when the agent hangs up
-	if err != nil || !bytes.HasPrefix(b, []byte("HTTP/1.1 401")) {
-		t.Fatalf("%v %q", err, b)
+	sent := time.Now()
+	conn.SetReadDeadline(sent.Add(5 * time.Second))
+	head := make([]byte, 12)
+	if _, err := io.ReadFull(conn, head); err != nil || string(head) != "HTTP/1.1 401" {
+		t.Fatalf("%v %q", err, head)
+	}
+	if d := time.Since(sent); d > time.Second { // not after waiting for the body
+		t.Fatalf("the 401 came after %v, not at once", d)
+	}
+	if _, err := io.ReadAll(conn); err != nil { // ends when the agent hangs up
+		t.Fatalf("the agent did not hang up: %v", err)
 	}
 }

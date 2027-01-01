@@ -33,6 +33,10 @@ linters:
       # Tests ignore errors in setup and run what they are told to.
       - path: _test\.go
         linters: [bodyclose, errcheck, gosec]
+      # Windows API calls take pointers, which Go can pass only through unsafe.
+      - path: _windows\.go
+        linters: [gosec]
+        text: G103
 
 formatters:
   enable:

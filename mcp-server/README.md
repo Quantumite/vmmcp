@@ -63,6 +63,11 @@ to write it out as base64.
 - **KVM/QEMU** means guests that libvirt manages. `libvirt_uri` can name another host, such as
   `qemu+ssh://me@host/system`. A virtio-serial port is much faster than an emulated serial port. Some
   distributions switch off the guest agent's exec and file calls, which guest tools need.
+- A guest tools request is a file in the guest for a moment, and it holds the token. Through the QEMU
+  guest agent (KVM, Proxmox) it goes into `/run/vmmcp` on Linux, which the server makes for root only:
+  that guest agent makes every file readable by all users. On **VMware and VirtualBox** Linux guests
+  it goes into `/tmp` with the mode that the login's umask gives. If other people have accounts in
+  the guest, set `guest_temp_dir` to a folder that only that login can read.
 - **Hyper-V** guest tools (PowerShell Direct) reach Windows guests only, and need a Hyper-V
   administrator. For Linux guests use a pipe or the network. A COM-port pipe needs the server to run
   elevated: start the MCP client as administrator.

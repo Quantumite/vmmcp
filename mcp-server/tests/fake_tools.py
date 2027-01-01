@@ -109,7 +109,7 @@ def virsh(a):
         call = json.loads(words[6])
         q, name = call["arguments"], call["execute"]
         if name == "guest-file-open":
-            if q["mode"] == "rb" and not Path(q["path"]).exists():
+            if not (Path(q["path"]) if q["mode"] == "rb" else Path(q["path"]).parent).exists():
                 print("error: internal error: unable to execute QEMU agent command: No such file", file=sys.stderr)
                 continue
             n = len(list(handles.iterdir()))
@@ -159,6 +159,8 @@ class Proxmox(BaseHTTPRequestHandler):
         if call == "agent/file-write":
             if len(form["content"][0]) > 60 * 1024:
                 return self._reply(400, None)
+            if not Path(form["file"][0]).parent.exists():
+                return self._reply(500, None)
             Path(form["file"][0]).write_text(form["content"][0])
             return self._reply(200, None)
         if call == "agent/file-read":

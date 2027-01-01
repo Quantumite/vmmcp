@@ -9,7 +9,7 @@ import time
 
 from . import locate, procs
 from .config import Config, Vm
-from .errors import VmError
+from .errors import AnswerTooLarge, VmError
 
 
 class Virsh:
@@ -65,13 +65,17 @@ class Virsh:
         finally:
             await self.agent(("guest-file-close", {"handle": handle}))
 
-    async def read(self, path: str) -> bytes:
+    async def read(self, path: str, limit: int | None = None) -> bytes:
+        """The file's bytes. Over limit bytes it raises: the guest decides how long the file is."""
         handle = (await self.agent(("guest-file-open", {"path": path, "mode": "rb"})))[0]
         try:
-            parts = []
+            parts, total = [], 0
             while True:
                 r = (await self.agent(("guest-file-read", {"handle": handle, "count": self.READ})))[0]
                 parts.append(base64.b64decode(r["buf-b64"]))
+                total += len(parts[-1])
+                if limit is not None and total > limit:
+                    raise AnswerTooLarge(limit)
                 if r["eof"] or not r["count"]:
                     return b"".join(parts)
         finally:

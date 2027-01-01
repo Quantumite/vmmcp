@@ -16,6 +16,9 @@
 # powershell = 'C:\Program Files\PowerShell\7\pwsh.exe'   # Hyper-V; default Windows PowerShell
 # default_timeout_s = 60
 # max_timeout_s = 3600
+# max_output_chars = 100000     # longer results are cut in the middle
+# max_inline_bytes = 262144     # larger pulls must go to transfer_dir
+# max_file_bytes = 104857600    # larger files are refused
 
 # --- KVM/QEMU through libvirt, over a virtio-serial port ---------------------------------
 [vms.kvm-dev]
@@ -25,6 +28,7 @@ ref = "dev"                      # the name in virsh list
 token_env = "KVM_DEV_TOKEN"
 # libvirt_uri = "qemu+ssh://me@host/system"
 # start_on_open = true
+# ready_timeout_s = 120         # how long open_vm waits for the agent after starting the VM
 
 [vms.kvm-dev.channel]
 type = "pipe"
@@ -47,7 +51,8 @@ url = "https://192.168.1.50:8765"
 ca_file = 'C:\vmmcp\win-dev.pem' # the agent's certificate
 # allow_plain_http = true        # only on a network you trust: http is not encrypted
 
-# --- Hyper-V, over a COM port (no network). First: Set-VMComPort "Isolated" 1 \\.\pipe\isolated
+# --- Hyper-V, over COM2 (no network), the agent on /dev/ttyS1. The server must run elevated. First, with
+# the VM off: Set-VMComPort -VMName "Isolated" -Number 2 -Path \\.\pipe\isolated
 [vms.isolated]
 platform = "hyperv"
 guest_os = "linux"
@@ -100,6 +105,5 @@ type = "guest_tools"             # no guest login needed
 [vms.build.proxmox]
 api_url = "https://pve.example.lan:8006"
 node = "pve"
-api_token_env = "PVE_API_TOKEN"  # USER@REALM!TOKENID=UUID. Its role on VE 9: VM.Audit, VM.PowerMgmt,
-                                 # VM.GuestAgent.Unrestricted
+api_token_env = "PVE_API_TOKEN"  # USER@REALM!TOKENID=UUID; its role is in docs/proxmox.md
 ca_file = "/etc/vmmcp/pve-root-ca.pem"

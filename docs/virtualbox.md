@@ -23,14 +23,8 @@ port shows it most.
 | `guest_tools` (`VBoxManage guestcontrol`) | pass, with the server fix | pass |
 | `start_on_open`, `on_close` | pass | pass, with the shutdown fix |
 
-Each pass is the whole tool set: `open_vm`, `run_command` (exit code, stdout, stderr), `run_code`,
-`put_file` and `pull_file` of 1 MiB with the hash checked in the guest, a 3-second timeout, `close_vm`.
-
-| Speed, 1 MiB | put, Linux | pull, Linux | put, Windows | pull, Windows |
-|---|---|---|---|---|
-| network | under 0.2 s | under 0.2 s | 0.3 s | 0.2 s |
-| COM2 | 55 to 64 s | 37 to 40 s | 61 s | 11 s |
-| guest control | 1 s | 1 s | 25 s | 18 s |
+Each pass is the [whole tool set](README.md#what-a-pass-means); the timings are in [one table for
+every platform](README.md#speed).
 
 Guest control is much slower with the Windows guest: every call takes about 12 seconds there, against
 under a second on Linux, so `open_vm` alone takes 23 s.
@@ -187,14 +181,13 @@ address, pipe and token.
 
 ## 4. Testing
 
-`smoke.py` from `mcp-server/tests/e2e/hyperv/` works for any platform. `lifecycle.py` in
-`mcp-server/tests/e2e/virtualbox/` shuts the VM down, checks that `open_vm` starts it and
-`close_vm` stops it, and starts it again at the end, headless:
+The [test clients](README.md#the-test-clients). VirtualBox's `lifecycle.py` takes the VM's name in
+VirtualBox Manager as well, and starts it headless:
 
 ```powershell
-C:\vmmcp\venv\Scripts\python.exe mcp-server\tests\e2e\hyperv\smoke.py C:\vmmcp\vms.toml vb-linux vb-linux-serial vb-linux-tools
+C:\vmmcp\venv\Scripts\python.exe mcp-server\tests\e2e\smoke.py C:\vmmcp\vms.toml vb-linux vb-linux-serial vb-linux-tools
 C:\vmmcp\venv\Scripts\python.exe mcp-server\tests\e2e\virtualbox\lifecycle.py C:\vmmcp\vms.toml vb-linux-life vmmcp-vbox-linux
-C:\vmmcp\venv\Scripts\python.exe mcp-server\tests\e2e\hyperv\smoke.py C:\vmmcp\vms.toml vb-windows vb-windows-serial vb-windows-tools
+C:\vmmcp\venv\Scripts\python.exe mcp-server\tests\e2e\smoke.py C:\vmmcp\vms.toml vb-windows vb-windows-serial vb-windows-tools
 C:\vmmcp\venv\Scripts\python.exe mcp-server\tests\e2e\virtualbox\lifecycle.py C:\vmmcp\vms.toml vb-windows-life vmmcp-vbox-windows
 ```
 

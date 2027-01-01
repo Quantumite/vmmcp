@@ -45,8 +45,9 @@ These **are**, and are what reports should be about:
 
 ## Releases
 
-Every file on a release is built by `.github/workflows/release.yml` and has a build provenance
-attestation. To check a download:
+Every file on a release is built by `.github/workflows/release.yml`. The agent binaries and the Python
+packages have a build provenance attestation; the installers are covered by `SHA256SUMS`. To check a
+download:
 
 ```sh
 gh attestation verify vm-agent-linux-amd64 --repo Quantumite/vmmcp

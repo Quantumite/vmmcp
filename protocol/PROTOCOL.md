@@ -24,7 +24,8 @@ Which channel uses what:
 
 ## Operations (same for both encodings)
 
-- **health** returns JSON `{"status": "ok", ...}`. Extra fields are allowed (`version`, `os`).
+- **health** returns JSON `{"status": "ok", ...}`. The agent adds `version`, `os`, `arch`, `hostname` and
+  `hypervisor` (strings, possibly empty), which the host shows the LLM; a host must not require them.
   `"desktop": true` means the agent can run programs on a signed-in user's desktop (see
   [Desktop helper](#desktop-helper-windows)). Send `session`, `desktop` or `close` only to an agent
   that reports it: an older agent ignores an unknown field and would run the command in the service.
@@ -85,6 +86,8 @@ Which channel uses what:
     A host that disconnects or gives up first ends nothing.
   - An unknown handle is 404.
 - All paths must be absolute, otherwise 400.
+- A JSON body (exec, copy, close) may be at most 4 MiB, otherwise 413. A program's source code sent
+  with `interpreter` counts, so a larger one goes in with put.
 - **Errors** use HTTP status numbers in both encodings, with JSON `{"error": str}`:
   400 bad request, 401 bad token, 403 permission denied, 404 no such file or handle,
   409 no such desktop (nobody signed in, several users and no session id, or the helper did not
@@ -111,8 +114,10 @@ Request frame header:
 ```
 
 - `id` is random per request. `path` is only for put and get.
-- `op`, `token` and `path` are on the first frame (`seq` 0) only.
-- Body: the JSON for exec and copy, file bytes for put, empty for health and get.
+- `op`, `token`, `path` and `executable` are on the first frame (`seq` 0) only.
+- Body: the JSON for exec, copy and close, file bytes for put, empty for health, get and desktop.
+- Send a frame in writes of at most 16 KiB. One 64 KiB write did not get through a tested vsock
+  device. The host splits every stream write this way, and the agent does on Linux.
 
 Response frame header (the body is exactly what the HTTP response body would be):
 
@@ -137,8 +142,9 @@ Ack frame header, with an empty body:
 4. **One request at a time** per channel. A `seq` 0 request with a new `id` means the host gave up
    or restarted: drop any half-received request (delete its temporary file) or half-sent response,
    and kill the running command.
-5. **Stale frames.** Ignore frames whose `id` is not the current one. The host also ignores frames
-   that have `op`, because a serial port left in terminal mode echoes its own requests.
+5. **Stale frames.** Ignore frames whose `id` is not the current one. A serial port left in terminal
+   mode echoes what it is sent, so the host ignores frames that have `op`, and the agent frames that
+   have `status`.
 6. **Resync.** Skip bytes until the magic. On an oversized length, bad CRC or bad JSON, step past
    that magic and search again in the bytes already read. If a frame is incomplete and no byte arrives
    for 15 seconds, treat it as bad in the same way.
@@ -148,15 +154,15 @@ Ack frame header, with an empty body:
    Both limits are long because a virtual serial port can pause. VirtualBox 7.2 on a Windows host with
    Hyper-V delivered everything it was sent to a Linux guest, but in bursts, with silences of up to
    7.5 seconds in the middle of a frame. Waiting longer costs nothing until bytes really are lost.
-8. The host waits `timeout_s` + 15 seconds for an exec response.
+8. The host waits `timeout_s` + 15 seconds for an exec response. The agent drops a put whose host
+   sends nothing for 30 seconds between frames, with 400.
 9. A closed channel (pipe client gone) is normal. The agent goes back to waiting for a request.
 
 ## Vsock
 
 For Linux guests on KVM/QEMU. The agent listens on a vsock port, 8765 by convention, and the host
-connects to (guest CID, port). Each connection is one channel with the stream frames above; several can
-be open at once. The agent closes a connection from any CID but the host's (2) without reading it.
-Send a frame in writes of at most 16 KiB, because one 64 KiB write did not get through a tested device.
+connects to (guest CID, port). Each connection is one channel with the stream frames above; up to 32
+can be open at once. The agent closes a connection from any CID but the host's (2) without reading it.
 
 ## Desktop helper (Windows)
 
@@ -264,7 +270,7 @@ Nothing the helper started outlives it, and the helper never outlives the servic
 - `close` with `null`: the helper closes its programs as described, answers, and exits, opening no
   more connections. The service counts it as gone from then on, so the next request starts a new
   helper at once, and the next hello for that session is the new helper's.
-- Idle: no program and no request for `idle_s` (default 600): it exits.
+- Idle: no program and no request for 600 seconds: it exits.
 - The pipe breaks, because the service stopped or restarted: it exits. The kill-on-close jobs end
   its programs.
 - The user signs out: Windows ends the helper and its jobs with it. The service sees the pipe close
@@ -281,12 +287,14 @@ Nothing the helper started outlives it, and the helper never outlives the servic
 ## One-shot command (guest tools)
 
 ```
-vm-agent oneshot -in REQ -out RESP -rm-in [-b64]
+vm-agent oneshot -in REQ -out RESP [-rm-in] [-b64] [-config FILE]
 ```
 
 - REQ holds one complete raw HTTP/1.1 request, with `Content-Length` and the bearer token. RESP gets
   one raw HTTP/1.1 response. With `-b64` both files are base64.
-- REQ is deleted as soon as it is read, even if it cannot be parsed, because it holds the token.
+- With `-rm-in`, which hosts always pass, REQ is deleted even if it cannot be parsed, because it holds
+  the token: as soon as it is read, or for a request over 8 MiB (a large put) when it is answered.
+- `-config` defaults to the path the installer uses, so hosts leave it out.
 - RESP is written under a temporary name and renamed. The host deletes it.
 - Exit code 0 whenever RESP was written, including for an HTTP error status.
 

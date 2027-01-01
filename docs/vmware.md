@@ -20,14 +20,8 @@ How vmmcp was set up and tested on VMware Workstation, with a Linux and a Window
 | `start_on_open`, `on_close` | pass | pass |
 
 Nothing needed fixing: the code written from VMware's documentation worked as it was. Each pass is the
-whole tool set: `open_vm`, `run_command` (exit code, stdout, stderr), `run_code`, `put_file` and
-`pull_file` of 1 MiB with the hash checked in the guest, a 3-second timeout, `close_vm`.
-
-| Speed, 1 MiB | put, Linux | pull, Linux | put, Windows | pull, Windows |
-|---|---|---|---|---|
-| network | under 0.1 s | under 0.1 s | under 0.1 s | under 0.1 s |
-| COM2 | 91 s | 23 s | 92 s | 7 s |
-| guest tools | 6 s | 5 s | 6 s | 5 s |
+[whole tool set](README.md#what-a-pass-means); the timings are in [one table for every
+platform](README.md#speed).
 
 Each `vmrun` call with guest credentials takes about a second, so a `guest_tools` command takes about
 4 s. With `start_on_open`, `open_vm` found the VM off, started it without a window and reached the
@@ -200,14 +194,13 @@ the same with `guest_os = "windows"`, its own address, pipe, token and `.vmx`.
 
 ## 4. Testing
 
-`smoke.py` from `mcp-server/tests/e2e/hyperv/` works for any platform. `lifecycle.py` in
-`mcp-server/tests/e2e/vmware/` stops the VM, checks that `open_vm` starts it and `close_vm` stops it,
-and starts it again at the end, without a window:
+The [test clients](README.md#the-test-clients). VMware's `lifecycle.py` starts the VM again without a
+window:
 
 ```powershell
-C:\vmmcp\venv\Scripts\python.exe mcp-server\tests\e2e\hyperv\smoke.py C:\vmmcp\vms.toml vmw-linux vmw-linux-serial vmw-linux-tools
+C:\vmmcp\venv\Scripts\python.exe mcp-server\tests\e2e\smoke.py C:\vmmcp\vms.toml vmw-linux vmw-linux-serial vmw-linux-tools
 C:\vmmcp\venv\Scripts\python.exe mcp-server\tests\e2e\vmware\lifecycle.py C:\vmmcp\vms.toml vmw-linux-life
-C:\vmmcp\venv\Scripts\python.exe mcp-server\tests\e2e\hyperv\smoke.py C:\vmmcp\vms.toml vmw-windows vmw-windows-serial vmw-windows-tools
+C:\vmmcp\venv\Scripts\python.exe mcp-server\tests\e2e\smoke.py C:\vmmcp\vms.toml vmw-windows vmw-windows-serial vmw-windows-tools
 C:\vmmcp\venv\Scripts\python.exe mcp-server\tests\e2e\vmware\lifecycle.py C:\vmmcp\vms.toml vmw-windows-life
 ```
 

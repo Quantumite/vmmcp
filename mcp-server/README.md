@@ -3,7 +3,8 @@
 <!-- mcp-name: io.github.Quantumite/vmmcp -->
 
 Lets an LLM open a VM by name, run commands or code on it, and move files in and out. It talks
-to the small VM agent in each guest, on KVM/QEMU, Proxmox, Hyper-V, VMware Workstation or VirtualBox, over the network, a serial port or pipe, or the platform's guest tools.
+to the small VM agent in each guest, on KVM/QEMU, Proxmox, Hyper-V, VMware Workstation or VirtualBox,
+over the network, a serial port or pipe, vsock, or the platform's guest tools.
 
 | Tool | What it does |
 |---|---|
@@ -17,7 +18,7 @@ to the small VM agent in each guest, on KVM/QEMU, Proxmox, Hyper-V, VMware Works
 
 `run_command` and `run_code` take `session`: `"desktop"` (or a session id) runs the command as the
 signed-in user, on their screen, where the agent was installed with `install.ps1 -Desktop`.
-`run_command` also takes `detach`, for a program that stays open.
+With a session, `run_command` also takes `detach`, for a program that stays open.
 
 ## Set up
 
@@ -47,8 +48,9 @@ With [uv](https://docs.astral.sh/uv/) you can skip step 2: use `"command": "uvx"
 ## Running a program on a VM
 
 `open_vm` reports the guest's `os` and `arch`, which can differ from the host's. Send a program built for
-them with `put_file` and `executable = true`, then start it with `run_command`. A program of any size goes
-through `transfer_dir` with `local_file`, so that the LLM does not have to write it out as base64.
+them with `put_file` and `executable = true`, then start it with `run_command`. A program of up to
+100 MiB (`max_file_bytes`) goes through `transfer_dir` with `local_file`, so that the LLM does not have
+to write it out as base64.
 
 ## Which channel?
 
@@ -62,12 +64,17 @@ through `transfer_dir` with `local_file`, so that the LLM does not have to write
   `qemu+ssh://me@host/system`. A virtio-serial port is much faster than an emulated serial port. Some
   distributions switch off the guest agent's exec and file calls, which guest tools need.
 - **Hyper-V** guest tools (PowerShell Direct) reach Windows guests only, and need a Hyper-V
-  administrator. For Linux guests use a pipe or the network.
-- **VMware** means Workstation or Fusion. `vmrun` takes the guest password on its command line, so
-  other users of the host can see it while a call runs.
-- **Proxmox** guest tools need VE 8 or later, the guest agent enabled, and an API token that may use
-  the guest agent: on VE 9, `VM.GuestAgent.Unrestricted`, plus `VM.Audit` and `VM.PowerMgmt` for
-  start and stop. An answer can be at most 16 MiB, so about 12 MB of file.
+  administrator. For Linux guests use a pipe or the network. A COM-port pipe needs the server to run
+  elevated: start the MCP client as administrator.
+- **VMware** means Workstation (tested) or Fusion (not tried). `vmrun` takes the guest password on its
+  command line, so other users of the host can see it while a call runs.
+- **Proxmox** guest tools need the guest agent enabled and an API token with the role in
+  [docs/proxmox.md](https://github.com/Quantumite/vmmcp/blob/main/docs/proxmox.md#1-the-node) (tested
+  on VE 9). An answer can be at most 16 MiB, so about 12 MB of file. The serial sockets are on the
+  node and root's only, so the `pipe` channel needs the server there.
+- **Guest tools on Hyper-V, VMware and VirtualBox** log in to the guest: `username` and a password
+  (`password_env` or `password_file`). `oneshot` reads the agent's token, so that account must be root
+  or in group `vm-agent` on Linux, and an administrator on Windows.
 - **Pipes**: no login console may use the same serial port in the guest.
 - **Shared folder** is only a faster road for put and pull. Files pass through it under a temporary
   name and are deleted.
@@ -97,26 +104,19 @@ With `channel.type = "network"` or `"pipe"` on Proxmox, this also needs the `[vm
 1. Power is opt-in per VM, as described above.
 2. If the MCP client goes away without closing, connections drop and VMs keep running.
 3. Commands run in `/bin/sh` on Linux and `cmd.exe` on Windows.
-4. Results over 100,000 characters are cut in the middle, and pulled files over 256 KB must go to
-   `transfer_dir`. Both are settings.
+4. In `[server]`: results over `max_output_chars` (100,000) are cut in the middle; pulled files over
+   `max_inline_bytes` (256 KiB) must go to `transfer_dir`; files over `max_file_bytes` (100 MiB) are
+   refused.
+5. `open_vm` with `start_on_open` waits `ready_timeout_s` (120) for the agent: raise it for a slow VM.
+6. The config file is `--config`, else `$VMMCP_CONFIG`, else `vms.toml` in the current folder.
 
 ## What has been tested
 
-| | With a real guest | Imitated only |
-|---|---|---|
-| KVM/QEMU | Network, serial, virtio-serial, guest tools, shared folder, vsock, compiled programs, start and stop, power cut, agent crash, ARM64 guest | |
-| Hyper-V | Network, COM-port pipe and start and stop with Linux and Windows guests; PowerShell Direct with Windows | |
-| VirtualBox | Network, COM-port pipe, guest control and start and stop with a Linux and a Windows guest | |
-| VMware Workstation | Network, COM-port pipe, guest tools and start and stop with a Linux and a Windows guest | |
-| Proxmox VE | Network, serial socket (server on the node, also over SSH), guest tools and start and stop with a Linux and a Windows guest | |
-
-The KVM guests ran under QEMU's emulation, without KVM acceleration. On Windows 11 the unit tests
-pass, including a named pipe to an imitated hypervisor. The Hyper-V setup and results are in
-[docs/hyperv.md](https://github.com/Quantumite/vmmcp/blob/main/docs/hyperv.md), VirtualBox's in
-[docs/virtualbox.md](https://github.com/Quantumite/vmmcp/blob/main/docs/virtualbox.md), VMware's in
-[docs/vmware.md](https://github.com/Quantumite/vmmcp/blob/main/docs/vmware.md), and Proxmox's in
-[docs/proxmox.md](https://github.com/Quantumite/vmmcp/blob/main/docs/proxmox.md).
-`CLAUDE.md` lists the test commands and what to do next on Windows.
+Every platform above, with real Linux and Windows guests, over every channel it has; KVM/QEMU with Linux
+guests on x86-64 and ARM64. The [Platforms table](https://github.com/Quantumite/vmmcp#platforms) sums
+it up, and [docs/](https://github.com/Quantumite/vmmcp/blob/main/docs/README.md) has the setup and
+results for each platform. The test commands are in
+[CONTRIBUTING.md](https://github.com/Quantumite/vmmcp/blob/main/CONTRIBUTING.md).
 
 ## Extending
 

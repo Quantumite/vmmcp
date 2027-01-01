@@ -12,6 +12,10 @@ config file.
 - [docs/proxmox.md](docs/proxmox.md): setting up Proxmox VE with a Linux and a Windows guest, with the
   server on another computer or on the node (also over SSH), the smallest API role, and what was
   tested. It passed over every channel with no changes. Proxmox moves from experimental to tested.
+- [docs/README.md](docs/README.md) indexes the platform guides, says what a pass means, and has one
+  table of speeds for every platform. The Windows desktop helper's test history moved to
+  [docs/desktop-helper.md](docs/desktop-helper.md). The smoke test client is now
+  `mcp-server/tests/e2e/smoke.py`.
 
 ## [0.2.0] - 2027-01-01
 
@@ -62,7 +66,7 @@ changed on both sides, and Windows agents need `install.ps1` run again for the t
   Hyper-V permission error says how to get the rights.
 - Windows agent: every service running as LocalService could read the agent's token, also when the
   agent ran as LocalSystem, and so act as SYSTEM through it. The service now has its own SID
-  (`NT SERVICE\vm-agent`), and only that may read its folder. Run `install.ps1` again to upgrade.
+  (`NT SERVICE\vm-agent`), and only that, SYSTEM and administrators may read its folder. Run `install.ps1` again to upgrade.
 - Windows agent: a command that timed out because it waited on a dialog nobody could see now says so,
   with `open_windows`: each window's program, title, text and buttons.
 

@@ -106,12 +106,14 @@ With `channel.type = "network"` or `"pipe"` on Proxmox, this also needs the `[vm
 | KVM/QEMU | Network, serial, virtio-serial, guest tools, shared folder, vsock, compiled programs, start and stop, power cut, agent crash, ARM64 guest | |
 | Hyper-V | Network, COM-port pipe and start and stop with Linux and Windows guests; PowerShell Direct with Windows | |
 | VirtualBox | Network, COM-port pipe, guest control and start and stop with a Linux and a Windows guest | |
-| Proxmox, VMware | | Guest tools, start and stop |
+| VMware Workstation | Network, COM-port pipe, guest tools and start and stop with a Linux guest | |
+| Proxmox | | Guest tools, start and stop |
 
 The KVM guests ran under QEMU's emulation, without KVM acceleration. On Windows 11 the unit tests
 pass, including a named pipe to an imitated hypervisor. The Hyper-V setup and results are in
-[docs/hyperv.md](https://github.com/Quantumite/vmmcp/blob/main/docs/hyperv.md), and VirtualBox's in
-[docs/virtualbox.md](https://github.com/Quantumite/vmmcp/blob/main/docs/virtualbox.md).
+[docs/hyperv.md](https://github.com/Quantumite/vmmcp/blob/main/docs/hyperv.md), VirtualBox's in
+[docs/virtualbox.md](https://github.com/Quantumite/vmmcp/blob/main/docs/virtualbox.md), and VMware's in
+[docs/vmware.md](https://github.com/Quantumite/vmmcp/blob/main/docs/vmware.md).
 `CLAUDE.md` lists the test commands and what to do next on Windows.
 
 ## Extending

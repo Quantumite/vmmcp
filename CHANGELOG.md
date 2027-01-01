@@ -23,12 +23,16 @@ Upgrade the agents as well as the server for these, and run `install.ps1` again 
 
 - Server: a guest tools request, which holds the token, was a file that every user of a Linux guest
   could read while it existed, on KVM and Proxmox: the QEMU guest agent makes files with mode 0666.
-  Those requests now go into `/run/vmmcp`, which the server makes for root only. If a guest has no
-  `/run` or the guest agent may not write there, the request fails and says to set `guest_temp_dir`.
-  On VMware and VirtualBox Linux guests the file is still in `/tmp`: set `guest_temp_dir` to a
-  private folder where other people have accounts in the guest.
+  On VMware and VirtualBox it was in `/tmp` with whatever mode the login's umask gave. Requests now
+  go into a folder that the server makes for the guest login alone: `/run/vmmcp` through the QEMU
+  guest agent, and `.vmmcp` in the login's home folder on VMware and VirtualBox. Where that folder
+  cannot be made, the request fails and says to set `guest_temp_dir`; it never falls back to `/tmp`.
+  A VMware or VirtualBox guest login therefore needs a home folder, or `guest_temp_dir`.
 - Server: an agent's answer is now cut off at `max_file_bytes` on every channel while it arrives. A
-  guest could send an answer without end and fill the host's memory.
+  guest could send an answer without end and fill the host's memory, or its disk through guest
+  tools: `vmrun` and `VBoxManage` are now stopped while they copy, and PowerShell Direct asks for
+  the size first. Stopping `VBoxManage` is not enough, since the VM's own process goes on writing
+  the file, so the server closes that guest session as well.
 - Agent on Linux: `put` sets the new file's owner and mode on the open file, not by name. Someone who
   may write to the destination folder could swap the temporary file for a link, and an agent that runs
   as root then changed the mode and owner of the file the link led to.

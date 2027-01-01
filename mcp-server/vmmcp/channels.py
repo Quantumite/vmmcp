@@ -8,9 +8,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import http.client
 import io
+import os
+import re
 import secrets as rnd
 import ssl
 import tempfile
@@ -84,37 +87,98 @@ def _read_answer(path: Path, limit: int | None) -> bytes:
         raise VmError("the guest tool did not bring back the agent's answer") from None
 
 
-# The QEMU guest agent gives every file it creates mode 0666, whatever the umask, and a request file
-# holds the token. So on a Linux guest those requests go into a folder that only root can enter.
-# /run is emptied at every start of the guest: _first_write makes the folder when it is missing.
+# A guest tools request is a file in the guest for a moment, and it holds the token. On a Linux guest
+# it therefore goes into a folder that other users of the guest cannot enter:
+# - The QEMU guest agent (KVM, Proxmox) runs as root and gives every file it creates mode 0666,
+#   whatever the umask: /run/vmmcp, which only root can create. /run is emptied at every start.
+# - VMware Tools and Guest Additions act as the guest login, with its umask: a folder in its home.
+# Neither folder's parent can be written by other users, so nobody can put their own folder there
+# first, and _first_write can make the folder only when a write finds it missing.
 PRIVATE_DIR = "/run/vmmcp"  # noqa: S108 - a folder in the guest
+HOME_DIR = "/home/{}/.vmmcp"
 
 
-def _private(vm: Vm) -> bool:
-    return vm.platform in ("kvm", "proxmox") and vm.guest_os == "linux" and not vm.channel.guest_temp_dir
+def _private_dir(vm: Vm) -> str | None:
+    """The folder that this server makes for requests, or None where the config names one or none is needed."""
+    if vm.guest_os != "linux" or vm.channel.guest_temp_dir:
+        return None
+    if vm.platform in ("kvm", "proxmox"):
+        return PRIVATE_DIR
+    if vm.platform in ("vmware", "virtualbox"):
+        user = vm.channel.username or ""
+        if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]*", user):
+            raise VmError(
+                f"cannot tell the home folder of the guest login of {vm.name}. "
+                "Set guest_temp_dir to a folder in the guest that only this login can read"
+            )
+        return "/root/.vmmcp" if user == "root" else HOME_DIR.format(user)
+    return None
 
 
 def _guest_path(vm: Vm, name: str) -> str:
     windows = vm.guest_os == "windows"
-    default = r"C:\Windows\Temp" if windows else PRIVATE_DIR if _private(vm) else "/tmp"  # noqa: S108 - a folder in the guest
+    default = r"C:\Windows\Temp" if windows else _private_dir(vm) or "/tmp"  # noqa: S108 - a folder in the guest
     return (vm.channel.guest_temp_dir or default).rstrip("\\/") + ("\\" if windows else "/") + name
 
 
-async def _first_write(vm: Vm, write, guest_exec) -> None:
-    """Write the first file of a request. If that fails for want of the private folder, make the
-    folder and write again: nothing has reached the agent yet, so trying twice is safe."""
+async def _first_write(vm: Vm, write, run) -> None:
+    """Write the first file of a request. If that fails and the folder is one this server makes, make
+    it and write again: nothing has reached the agent yet, so trying twice is safe. run(argv) runs a
+    program in the guest and raises VmError if it fails."""
     try:
         await write()
-    except VmError:
-        if not _private(vm):
+    except VmError as first:
+        folder = _private_dir(vm)
+        if folder is None:
             raise
-        # PRIVATE_DIR is a constant of this file, so the command needs no quoting.
-        if await guest_exec(["/bin/sh", "-c", f"umask 077 && mkdir -p {PRIVATE_DIR} && chmod 700 {PRIVATE_DIR}"], 30):
+        try:
+            # No shell: some guest tools join the arguments into one line. The folder has no spaces.
+            await run(["/bin/mkdir", "-p", "-m", "700", folder])
+        except VmError:
+            # Often the guest tools do not answer at all, and the folder is not the problem: say
+            # what the write said, and only then what to do if the folder cannot exist.
             raise VmError(
-                f"could not make {PRIVATE_DIR} in the guest, the folder for requests that only root may read. "
-                "Set guest_temp_dir to a folder like that which exists in the guest"
+                f"{first} (writing a request into {folder} in the guest, which could not be made either. "
+                "If that folder cannot exist in this guest, set guest_temp_dir to one that only the guest login can read)"
             ) from None
         await write()
+
+
+async def _copy_out(copy, work: Path, limit: int | None) -> None:
+    """Run a copy from the guest into work, and stop it when work grows by more than limit bytes.
+    The guest decides how large the file is, and these tools tell its size only by sending it all."""
+    before = _folder_size(work)
+    task = asyncio.ensure_future(copy)
+    try:
+        while not (await asyncio.wait([task], timeout=0.2))[0]:
+            if limit is not None and _folder_size(work) - before > limit:
+                raise AnswerTooLarge(limit)
+        await task
+    finally:
+        if not task.done():
+            task.cancel()  # procs.run kills the tool
+            await asyncio.wait([task])
+            if not task.cancelled():
+                task.exception()  # fetch it, or asyncio reports it as lost
+
+
+def _removed(path: Path) -> bool:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        return False
+    return True
+
+
+def _folder_size(folder: Path) -> int:
+    total = 0
+    for entry in os.scandir(folder):
+        try:
+            # Not entry.stat(): on Windows that is the folder's own record, which stays 0 while the file is open.
+            total += os.lstat(entry.path).st_size
+        except OSError:
+            pass  # it was removed meanwhile
+    return total
 
 
 def _oneshot(vm: Vm, req: str, resp: str, *extra: str) -> list[str]:
@@ -138,6 +202,8 @@ try {
     $code = Invoke-Command -Session $s -ArgumentList $env:VMMCP_AGENT, $env:VMMCP_GREQ, $env:VMMCP_GRESP -ScriptBlock {
       param($agent, $req, $resp) & $agent oneshot -in $req -out $resp -rm-in 2>$null | Out-Null; $LASTEXITCODE }
     if ($code -ne 0) { throw "vm-agent oneshot exited with $code" }
+    $size = Invoke-Command -Session $s -ArgumentList $env:VMMCP_GRESP -ScriptBlock { (Get-Item -LiteralPath $args[0]).Length }
+    if ($env:VMMCP_LIMIT -and $size -gt [int64]$env:VMMCP_LIMIT) { throw 'VMMCP-ANSWER-TOO-LARGE' }
     Copy-Item -FromSession $s -LiteralPath $env:VMMCP_GRESP -Destination $env:VMMCP_HRESP
   } finally {
     Invoke-Command -Session $s -ArgumentList $env:VMMCP_GREQ, $env:VMMCP_GRESP -ScriptBlock {
@@ -155,12 +221,18 @@ try {
             "VMMCP_VM": self.vm.ref, "VMMCP_USER": ch.username, "VMMCP_PASS": ch.password,
             "VMMCP_HREQ": str(work / req), "VMMCP_HRESP": str(work / resp),
             "VMMCP_GREQ": _guest_path(self.vm, req), "VMMCP_GRESP": _guest_path(self.vm, resp),
-            "VMMCP_AGENT": _oneshot(self.vm, req, resp)[0],
+            "VMMCP_AGENT": _oneshot(self.vm, req, resp)[0], "VMMCP_LIMIT": "" if limit is None else str(limit),
         }  # fmt: skip
         argv = [locate.tool(self.cfg, "powershell"), "-NoProfile", "-NonInteractive", "-Command", self.SCRIPT]
         try:
-            await procs.run(argv, timeout=timeout + 60, secrets=self.vm.secrets, env=env)
+            # The script asks the guest for the size first, so a large answer is refused and deleted
+            # without being copied. _copy_out is for a guest that lies about it.
+            await _copy_out(procs.run(argv, timeout=timeout + 60, secrets=self.vm.secrets, env=env), work, limit)
+        except AnswerTooLarge:
+            raise
         except VmError as e:
+            if limit is not None and "VMMCP-ANSWER-TOO-LARGE" in str(e):
+                raise AnswerTooLarge(limit) from None
             raise hyperv_error(e) from None
         return _read_answer(work / resp, limit)
 
@@ -181,10 +253,10 @@ class _CopyRunDelete:
     async def exchange(self, work: Path, req: str, resp: str, timeout: float, limit: int | None) -> bytes:
         started = False
         try:
-            await self.copy_in(work, req)
+            await _first_write(self.vm, lambda: self.copy_in(work, req), lambda argv: self.run(work, argv, 30))
             await self.run(work, _oneshot(self.vm, req, resp), timeout)
             started = True  # the agent has deleted the request file itself
-            await self.copy_out(work, resp)
+            await _copy_out(self.copy_out(work, resp), work, limit)
             return _read_answer(work / resp, limit)
         finally:
             for name in [resp] if started else [req, resp]:
@@ -239,7 +311,25 @@ class VirtualBoxTools(_CopyRunDelete):
         await self._vbox(work, 300, "copyto", str(work / name), _guest_path(self.vm, name))
 
     async def copy_out(self, work, name):
-        await self._vbox(work, 300, "copyfrom", _guest_path(self.vm, name), str(work / name))
+        try:
+            await self._vbox(work, 300, "copyfrom", _guest_path(self.vm, name), str(work / name))
+        except BaseException:  # stopped for its size, timed out or failed
+            await self._end_copy(work / name)
+            raise
+
+    async def _end_copy(self, partial: Path) -> None:
+        """The VM's own process writes the file, and goes on after VBoxManage is killed (measured with
+        7.2: all 900 MiB arrived). Closing the guest session stops it. VBoxManage names its sessions
+        "[PID] VBoxManage Guest Control [VM] - copyfrom"; no guest login is needed to close one."""
+        argv = [locate.tool(self.cfg, "vboxmanage"), "guestcontrol", self.vm.ref, "closesession", "--session-name", "*- copyfrom"]
+        try:
+            await procs.run(argv, timeout=30)
+        except VmError:
+            pass  # no session is left: VBoxManage ended by itself
+        for _ in range(50):  # Windows refuses to delete the file until the VM's process lets go of it
+            if _removed(partial):
+                return
+            await asyncio.sleep(0.2)
 
     async def run(self, work, argv, timeout):
         await self._vbox(work, timeout + 30, "run", "--timeout", str(int((timeout + 15) * 1000)), "--", *argv)
@@ -264,6 +354,10 @@ class ProxmoxTools:
     async def _write(self, name: str, content: str) -> None:
         await self.api.call("POST", "agent/file-write", data={"file": _guest_path(self.vm, name), "content": content})
 
+    async def _run(self, argv: list[str]) -> None:
+        if code := await self.api.guest_exec(argv, 30):
+            raise VmError(f"{argv[0]} exited with {code}")
+
     async def _shell(self, command: str) -> None:
         shell = ["cmd.exe", "/d", "/c"] if self.vm.guest_os == "windows" else ["/bin/sh", "-c"]
         if await self.api.guest_exec([*shell, command], 60):
@@ -277,9 +371,9 @@ class ProxmoxTools:
         g_req, g_resp = _guest_path(self.vm, req), _guest_path(self.vm, resp)
         try:
             if len(parts) == 1:
-                await _first_write(self.vm, lambda: self._write(req, content), self.api.guest_exec)
+                await _first_write(self.vm, lambda: self._write(req, content), self._run)
             else:
-                await _first_write(self.vm, lambda: self._write(f"{req}.p00000", parts[0]), self.api.guest_exec)
+                await _first_write(self.vm, lambda: self._write(f"{req}.p00000", parts[0]), self._run)
                 for i, part in enumerate(parts[1:], 1):
                     await self._write(f"{req}.p{i:05d}", part)
                 await self._shell(f"copy /b {g_req}.p* {g_req}" if windows else f"cat {g_req}.p* > {g_req}")
@@ -307,11 +401,15 @@ class KvmTools:
     def __init__(self, cfg: Config, vm: Vm):
         self.vm, self.virsh = vm, Virsh(cfg, vm)
 
+    async def _run(self, argv: list[str]) -> None:
+        if code := await self.virsh.guest_exec(argv, 30):
+            raise VmError(f"{argv[0]} exited with {code}")
+
     async def exchange(self, work: Path, req: str, resp: str, timeout: float, limit: int | None) -> bytes:
         g_req, g_resp = _guest_path(self.vm, req), _guest_path(self.vm, resp)
         try:
             data = (work / req).read_bytes()
-            await _first_write(self.vm, lambda: self.virsh.write(g_req, data), self.virsh.guest_exec)
+            await _first_write(self.vm, lambda: self.virsh.write(g_req, data), self._run)
             code = await self.virsh.guest_exec(_oneshot(self.vm, req, resp), timeout + 30)
             if code:
                 raise VmError(f"vm-agent oneshot exited with {code} in the guest")
@@ -365,7 +463,10 @@ class OneshotTransport(httpx.AsyncBaseTransport):
             limit = request.extensions.get(MAX_ANSWER)
             if limit is not None:
                 limit = (limit * 4 // 3 + 4 if self.tools.base64 else limit) + 64 * 1024
-            answer = await self.tools.exchange(work, f"{name}.req", f"{name}.resp", timeout, limit)
+            try:
+                answer = await self.tools.exchange(work, f"{name}.req", f"{name}.resp", timeout, limit)
+            except AnswerTooLarge:
+                raise AnswerTooLarge(request.extensions[MAX_ANSWER]) from None  # name the limit that the config sets
         if self.tools.base64:
             try:
                 answer = base64.b64decode(answer)

@@ -76,9 +76,9 @@ username = "me"                  # a login inside the guest
 password_env = "UBUNTU_GUEST_PASSWORD"
 # agent_path = "/usr/local/bin/vm-agent"
 # Where a request is put in the guest before the agent reads and deletes it. It holds the token,
-# so other users of the guest must not be able to read the folder. Without this setting it is
-# /run/vmmcp (made for root only) through the QEMU guest agent, /tmp otherwise on Linux, and
-# C:\Windows\Temp on Windows.
+# so other users of the guest must not be able to read the folder. Without this setting the server
+# makes one for the guest login alone on Linux: /run/vmmcp through the QEMU guest agent, and .vmmcp
+# in the login's home folder on VMware and VirtualBox. On Windows it is C:\Windows\Temp.
 # guest_temp_dir = "/home/me/.vmmcp"
 
 [vms.ubuntu.shared_folder]       # optional, any channel; put and pull only

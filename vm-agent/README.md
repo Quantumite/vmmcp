@@ -86,9 +86,10 @@ port is the usual choice (`/dev/ttyS1`, `COM2`).
 | Hyper-V | `Set-VMComPort -VMName NAME 2 \\.\pipe\NAME-agent`, then a full stop and start | `\\.\pipe\NAME-agent` |
 | VMware Workstation | VM powered off: Add > Serial Port > Output to named pipe. "This end is the server", "The other end is an application" | `\\.\pipe\...`, or a Unix socket on a Linux host |
 | VirtualBox | Serial port 2, Host Pipe, "Connect to existing pipe/socket" off | `\\.\pipe\...`, or a Unix socket on a Linux host |
-| Proxmox | `qm set VMID -serial1 socket`, then a full stop and start | `/var/run/qemu-server/VMID.serial1` (assumed from the documented `.serial0`) |
+| Proxmox | `qm set VMID -serial1 socket`, then a full stop and start | `/var/run/qemu-server/VMID.serial1`, on the node, root's only |
 
-These come from the vendors' documentation and were not tried on the real products:
+These come from the vendors' documentation, and have since been used on each real product except
+ESXi:
 [Hyper-V](https://learn.microsoft.com/en-us/powershell/module/hyper-v/set-vmcomport),
 [Hyper-V generation 2](https://learn.microsoft.com/en-gb/windows-hardware/drivers/debugger/attaching-to-a-virtual-machine--kernel-mode-),
 [VMware](https://docs.vmware.com/en/VMware-Workstation-Pro/17/com.vmware.ws.using.doc/GUID-70C25BED-6791-4AF2-B530-8030E39ED749.html),
@@ -201,7 +202,8 @@ Limits to know about:
 | Windows Server 2025 guest under VirtualBox 7.2 | `install.ps1`, `cmd.exe` and PowerShell, 1 MiB round trips over HTTPS, a COM port and `oneshot` through guest control | pass |
 | Ubuntu 24.04 guest under VMware Workstation 17.5 | `install.sh`, commands and 1 MiB round trips over HTTPS, a COM port and `oneshot` through `vmrun` | pass |
 | Windows Server 2025 guest under VMware Workstation 17.5 | `install.ps1`, `cmd.exe` and PowerShell, 1 MiB round trips over HTTPS, a COM port and `oneshot` through `vmrun` | pass |
-| Proxmox | nothing | **not tested** |
+| Ubuntu 24.04 guest under Proxmox VE 9.3 | `install.sh`, commands and 1 MiB round trips over HTTPS, a serial socket and `oneshot` through the QEMU guest agent | pass |
+| Windows Server 2025 guest under Proxmox VE 9.3 | `install.ps1`, `cmd.exe` and PowerShell, 1 MiB round trips over HTTPS, COM1 and `oneshot` through the QEMU guest agent | pass |
 
 (*) The vsock host side was the user-space program `vhost-device-vsock`, because the build machine has
 no `/dev/vhost-vsock`. The guest side is the real kernel driver.

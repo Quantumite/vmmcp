@@ -53,7 +53,7 @@ Windows 11 with Python 3.14 (21 passed, 10 skipped). CI runs them on Linux and W
 pull request (`../.github/workflows/ci.yml`), along with the hooks, ty, the agent's tests and linters,
 the real-agent tier and the Hyper-V scripts.
 
-## Next: Proxmox
+## Tested platforms
 
 Hyper-V is tested with real Linux and Windows guests: `../docs/hyperv.md` has the setup, results and what
 is still open, and `tests/e2e/hyperv/` the two MCP clients used. Hyper-V's lessons apply to the others:
@@ -69,16 +69,24 @@ VMware Workstation is tested with real Linux and Windows guests: `../docs/vmware
 `tests/e2e/vmware/`. Nothing needed changing; `vmrun stop soft` goes through VMware Tools, so Windows
 shuts down from the logon screen.
 
-Proxmox's code is written from documentation and tested only against imitations. For Proxmox, in this
-order:
+Proxmox VE is tested with real Linux and Windows guests, with the server on another computer and on
+the node (also over SSH): `../docs/proxmox.md`, and `tests/e2e/proxmox/`. Nothing needed changing. The
+API role needs only `VM.Audit,VM.PowerMgmt,VM.GuestAgent.Unrestricted` on VE 9. The serial sockets are
+root's, on the node. A nested Windows guest needs UEFI and the no-prompt boot image.
 
-1. `network` channel with a guest that has the agent. This should need no changes.
-2. `start_on_open` and `on_close`: does `is_running` read the real API answer correctly? Does a Windows
-   guest at the logon screen obey the shutdown? On VirtualBox the ACPI button alone did not.
-3. `pipe` channel on a virtual COM port.
-4. `guest_tools` channel: the QEMU guest agent through the API, with Linux and Windows guests.
-5. Then copy `tests/e2e` for that platform. `test_guest.py` only depends on the config file, so a new
-   fixture that boots a guest and writes `vms.toml` reuses most of it.
+## Next: ideas measured on Proxmox, not built
+
+- Proxmox `guest_tools`: send a small request as `exec` stdin (`input-data`, about 60,000 characters at
+  most) and read the answer from `exec-status` stdout: one call of about 0.4 s instead of four, about
+  1.9 s. Needs `oneshot -in - -out -` in the agent, so `../protocol/PROTOCOL.md` first. Keep the files
+  for large answers: an 8 MB answer broke `exec-status`.
+- `ProxmoxTools.PART` can be 61,440 (the measured limit of `file-write`), and `ProxmoxApi` can keep one
+  HTTPS connection instead of one per call (27 ms to 14 ms).
+- Optional gzip for put and pull bodies: binaries shrink to about 42%, text to 30%. Serial links and
+  guest tools are limited by bytes, not by round trips.
+- Easier agent installs: a `vmmcp install-agent` command that copies and runs the installer through
+  each platform's guest tools, with the token made on the host and passed on stdin; `vm-agent install`
+  in place of the two scripts; and a `vmmcp seed` that writes cloud-init or first-logon commands.
 
 ## Later: Hyper-V follow-ups (one future ticket)
 

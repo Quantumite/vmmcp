@@ -100,7 +100,7 @@ tell me what fails."*
 | Platform | Status |
 |---|---|
 | KVM/QEMU through libvirt, on Linux | **Tested** with real Linux guests on x86-64 and ARM64, over every channel |
-| Proxmox VE | Experimental: tested against an imitation of its API |
+| Proxmox VE | **Tested** with a Linux and a Windows guest, over every channel: [setup and results](docs/proxmox.md) |
 | Hyper-V | **Tested** with a Linux and a Windows guest, over every channel: [setup and results](docs/hyperv.md) |
 | VMware Workstation | **Tested** with a Linux and a Windows guest, over every channel: [setup and results](docs/vmware.md). Fusion not yet |
 | VirtualBox | **Tested** with a Linux and a Windows guest, over every channel: [setup and results](docs/virtualbox.md) |

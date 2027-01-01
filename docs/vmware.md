@@ -1,37 +1,39 @@
 # vmmcp on VMware Workstation
 
-How vmmcp was set up and tested on VMware Workstation, with a Linux guest. Every step below was run on
+How vmmcp was set up and tested on VMware Workstation, with a Linux and a Windows guest. Every step below was run on
 2026-12-31. Paths such as `C:\vmmcp` and `D:\vms` are examples: use your own.
 
 | | Tested with |
 |---|---|
 | Host | Windows 11 Pro with Hyper-V turned on, VMware Workstation 17.5.2, Python 3.14 |
 | Linux guest | Ubuntu 24.04 cloud image, BIOS, LSI Logic disk, two vmxnet3 network cards, `open-vm-tools` 13 |
+| Windows guest | Windows Server 2025 Standard evaluation, Server Core, BIOS, SATA disk, two e1000e network cards, VMware Tools from Workstation |
 | vmmcp | this repository after 0.1.0, with the VirtualBox changes (the longer stream limits) |
 
 ## Results
 
-| | Linux guest |
-|---|---|
-| `network` channel (HTTPS, host-only VMnet1) | pass |
-| `pipe` channel (COM2 as a named pipe) | pass; no elevation needed |
-| `guest_tools` (`vmrun` with VMware Tools) | pass |
-| `start_on_open`, `on_close` | pass |
+| | Linux guest | Windows guest |
+|---|---|---|
+| `network` channel (HTTPS, host-only VMnet1) | pass | pass |
+| `pipe` channel (COM2 as a named pipe) | pass; no elevation needed | pass |
+| `guest_tools` (`vmrun` with VMware Tools) | pass | pass |
+| `start_on_open`, `on_close` | pass | pass |
 
 Nothing needed fixing: the code written from VMware's documentation worked as it was. Each pass is the
 whole tool set: `open_vm`, `run_command` (exit code, stdout, stderr), `run_code`, `put_file` and
 `pull_file` of 1 MiB with the hash checked in the guest, a 3-second timeout, `close_vm`.
 
-| Speed, 1 MiB | put | pull |
-|---|---|---|
-| network | under 0.1 s | under 0.1 s |
-| COM2 | 91 s | 23 s |
-| guest tools | 6 s | 5 s |
+| Speed, 1 MiB | put, Linux | pull, Linux | put, Windows | pull, Windows |
+|---|---|---|---|---|
+| network | under 0.1 s | under 0.1 s | under 0.1 s | under 0.1 s |
+| COM2 | 91 s | 23 s | 92 s | 7 s |
+| guest tools | 6 s | 5 s | 6 s | 5 s |
 
 Each `vmrun` call with guest credentials takes about a second, so a `guest_tools` command takes about
 4 s. With `start_on_open`, `open_vm` found the VM off, started it without a window and reached the
-agent in 86 s. `vmrun stop soft` returns only when the guest is off, so the VM was off as soon as
-`close_vm` answered.
+agent in 86 s (Linux) and 29 s (Windows). `vmrun stop soft` returns only when the guest is off, so the
+VM was off as soon as `close_vm` answered. Unlike VirtualBox's ACPI button, it goes through VMware
+Tools, and Windows Server shut down from the logon screen with nobody signed in.
 
 ## 1. The guest
 
@@ -132,7 +134,30 @@ guest account for `vmrun`, in group `vm-agent` so that `vm-agent oneshot` can re
 it a password. `vmrun` takes that password on its command line, where other programs on the host can
 read it while `vmrun` runs: give this account nothing else, and a password used nowhere else.
 
-## 2. The server
+## 2. Windows guest
+
+**Installing.** The same approach as for [VirtualBox](virtualbox.md#2-windows-guest): your own
+`autounattend.xml` and a first-logon `setup.ps1` on a small ISO, with the Administrator password put in
+when the ISO is built. Two differences:
+
+- **BIOS, not UEFI.** `vmrun` cannot press a key, and a UEFI boot from the Windows DVD waits for "Press
+  any key to boot from CD or DVD". From BIOS, the DVD skips that prompt while the disk is empty. The
+  answer file then makes an active 500 MB system partition and a Windows partition, both NTFS.
+- **VMware Tools** instead of Guest Additions: Workstation's `windows.iso` (in its install folder) as a
+  third DVD. `setup.ps1` finds it by its volume label, `VMware Tools`, and runs
+  `setup64.exe /S /v "/qn REBOOT=R"`. Its drivers and certificates need no other step.
+
+The network cards are e1000e, which Windows drives without VMware Tools. In the `.vmx`, apart from the
+Linux guest's `pciBridge` and `serial` lines: `firmware = "bios"`, `guestOS = "windows2022srvNext-64"`,
+`memsize = "4096"`, `bios.bootOrder = "hdd,cdrom"`, the disk on `sata0:0` (made with
+`vmware-vdiskmanager -c -s 40GB -a ide -t 0`) and the three DVDs on `sata0:1` to `sata0:3`. The agent
+answered 8.5 minutes after the start.
+
+`setup.ps1` runs `install.ps1 -Listen ADDRESS:8765 -Serial COM2 -AllowFrom HOST-ADDRESS`; then copy
+`C:\ProgramData\vm-agent\token` and `cert.pem` back with `vmrun copyFileFromGuestToHost`. `guest_tools`
+used the Administrator account.
+
+## 3. The server
 
 ```toml
 [server]
@@ -170,9 +195,10 @@ password_file = 'C:\vmmcp\vmw-linux\tools-password'
 
 For `start_on_open` and `on_close`, a fourth entry like the first adds `start_on_open = true` and
 `on_close = "shutdown"`. The server reads every `password_file` when it starts and refuses the whole
-file if one is missing, so take out an entry whose password you delete.
+file if one is missing, so take out an entry whose password you delete. The Windows guest's entries are
+the same with `guest_os = "windows"`, its own address, pipe, token and `.vmx`.
 
-## 3. Testing
+## 4. Testing
 
 `smoke.py` from `mcp-server/tests/e2e/hyperv/` works for any platform. `lifecycle.py` in
 `mcp-server/tests/e2e/vmware/` stops the VM, checks that `open_vm` starts it and `close_vm` stops it,
@@ -181,13 +207,16 @@ and starts it again at the end, without a window:
 ```powershell
 C:\vmmcp\venv\Scripts\python.exe mcp-server\tests\e2e\hyperv\smoke.py C:\vmmcp\vms.toml vmw-linux vmw-linux-serial vmw-linux-tools
 C:\vmmcp\venv\Scripts\python.exe mcp-server\tests\e2e\vmware\lifecycle.py C:\vmmcp\vms.toml vmw-linux-life
+C:\vmmcp\venv\Scripts\python.exe mcp-server\tests\e2e\hyperv\smoke.py C:\vmmcp\vms.toml vmw-windows vmw-windows-serial vmw-windows-tools
+C:\vmmcp\venv\Scripts\python.exe mcp-server\tests\e2e\vmware\lifecycle.py C:\vmmcp\vms.toml vmw-windows-life
 ```
 
 ## What was found
 
 - Nothing in vmmcp needed changing. `vmrun list`, `start ... nogui`, `stop ... soft`,
   `copyFileFromHostToGuest`, `copyFileFromGuestToHost`, `runProgramInGuest` and `deleteFileInGuest`
-  behave as the code expects, and `guest_tools` left no files in the guest.
+  behave as the code expects, with Linux and Windows guests, and `guest_tools` left no files in
+  either guest. With Windows, `C:\Windows\Temp` paths and `vm-agent.exe oneshot` worked as written.
 - A wrong guest password gives "Invalid user name or password for the guest OS", with the password
   kept out of the error.
 - A COM-port pipe that VMware creates can be opened without elevation, unlike Hyper-V's.
@@ -197,7 +226,5 @@ C:\vmmcp\venv\Scripts\python.exe mcp-server\tests\e2e\vmware\lifecycle.py C:\vmm
 
 Still open:
 
-- A Windows guest on VMware has not been tried. Check whether it obeys `vmrun stop soft` at the
-  logon screen; on VirtualBox, Windows Server ignored the ACPI power button there.
 - A `.vmx` path with spaces in it was not tried.
 - VMware Fusion on a Mac, and Workstation on Linux.

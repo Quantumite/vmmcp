@@ -10,6 +10,7 @@ import tempfile
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
+import anyio
 import pytest
 from fake_tools import Proxmox, proxmox
 from mcp import Client, StdioServerParameters
@@ -388,6 +389,23 @@ async def test_a_copy_from_the_guest_that_never_ends_is_stopped(env, vm, monkeyp
     assert not os.listdir(env / "guest") and not os.listdir(env / "tmp")
 
 
+@posix
+@pytest.mark.parametrize("vm", ["vmware", "vbox", "proxmox", "kvm"])
+async def test_a_cancelled_call_still_deletes_its_request_in_the_guest(env, vm, monkeypatch):
+    """An MCP client that cancels a call cancels every await in it from then on, cleanup included.
+    The request holds the token, so it must not stay in the guest."""
+    m = Manager(config.load(env / "vms.toml"))
+    await m.open(vm)
+    monkeypatch.setenv("STUB_HANG", "4")
+    with anyio.move_on_after(1.5) as scope:
+        await m.get(vm).exec("echo never", None, 30)
+    assert scope.cancelled_caught
+    monkeypatch.delenv("STUB_HANG")
+    assert not os.listdir(env / "guest") and not os.listdir(env / "tmp")
+    assert (await m.get(vm).exec("echo again", None, 30))["stdout"].strip() == "again"
+    await m.disconnect_all()
+
+
 async def test_an_answer_that_never_ends_is_cut_off(tmp_path, monkeypatch):
     """The guest is not trusted: an agent that keeps sending must not fill this machine's memory."""
     monkeypatch.setenv("T", TOKEN)
@@ -646,6 +664,18 @@ async def test_hyperv_scripts_with_mocked_cmdlets(env, monkeypatch):
         assert "the agent's answer is over" in await fails(c, "pull_file", vm="hv", path=str(env / "large"), save_as="large")
         assert (env / "log").read_text().count("copy-from-guest") == copies  # the script asked for the size first
         assert (await ok(c, "run_command", vm="hv", command="echo again"))["stdout"].strip() == "again"
+        # A cancelled call kills the script before its own cleanup: a second one deletes the request.
+        m = Manager(config.load(env / "vms.toml"))
+        await m.open("hv")
+        sessions = (env / "log").read_text().count("new-session")
+        monkeypatch.setenv("STUB_HANG", "4")
+        with anyio.move_on_after(2.5) as scope:
+            await m.get("hv").exec("echo never", None, 30)
+        assert scope.cancelled_caught
+        monkeypatch.delenv("STUB_HANG")
+        assert (env / "log").read_text().count("new-session") == sessions + 2
+        assert not os.listdir(env / "guest")
+        await m.disconnect_all()
         assert (await ok(c, "close_vm", vm="hv"))["shutdown_requested"]
     assert not os.listdir(env / "guest") and not (env / "running").exists()
 

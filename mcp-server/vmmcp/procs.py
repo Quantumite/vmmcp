@@ -7,8 +7,24 @@ import os
 import platform
 from collections.abc import Callable, Sequence
 
+import anyio
+
 from . import locate
 from .errors import VmError
+
+
+class Exited(VmError):
+    """The program ran to its end and reported a failure. It was not killed, so its own cleanup ran."""
+
+
+def cleanup(seconds: float) -> anyio.CancelScope:
+    """For cleanup that awaits: `with cleanup(30): await ...`.
+
+    When an MCP client cancels a call, every await in it is cancelled from then on, also the ones in
+    a `finally`. So a request that holds the token would stay in the guest, and a copy would go on.
+    Inside this block the cancel waits, for seconds at most; it arrives again at the next await after it.
+    """
+    return anyio.move_on_after(seconds, shield=True)
 
 
 def redact(text: str, secrets: Sequence[str]) -> str:
@@ -128,10 +144,11 @@ async def _run(argv, stdin: bytes | None, timeout: float, secrets, env, started=
         raise VmError(f"{tool} did not finish within {timeout:.0f}s") from None
     finally:
         if proc.returncode is None:
-            await _end(proc)
+            with cleanup(15):
+                await _end(proc)
     stdout = out.decode("utf-8", "replace")
     if proc.returncode:
         # vmrun reports errors on stdout, the others on stderr.
         detail = redact((err.decode("utf-8", "replace").strip() or stdout.strip())[-600:], list(secrets))
-        raise VmError(f"{tool} failed with exit code {proc.returncode}: {detail}")
+        raise Exited(f"{tool} failed with exit code {proc.returncode}: {detail}")
     return stdout, err.decode("utf-8", "replace")

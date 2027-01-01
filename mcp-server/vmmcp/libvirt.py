@@ -75,7 +75,8 @@ class Virsh:
                 if [a.get("count") if isinstance(a, dict) else None for a in answers] != [len(c) for c in batch]:
                     raise VmError("the guest's disk may be full: a temporary file was cut short")
         finally:
-            await self.agent(("guest-file-close", {"handle": handle}))
+            with procs.cleanup(30):
+                await self.agent(("guest-file-close", {"handle": handle}))
 
     async def read(self, path: str, limit: int | None = None) -> bytes:
         """The file's bytes. Over limit bytes it raises: the guest decides how long the file is."""
@@ -99,4 +100,5 @@ class Virsh:
                 if reads > len(data) // self.READ + self.SHORT_READS:
                     raise VmError("the QEMU guest agent returned the answer in too many small parts")
         finally:
-            await self.agent(("guest-file-close", {"handle": handle}))
+            with procs.cleanup(30):
+                await self.agent(("guest-file-close", {"handle": handle}))

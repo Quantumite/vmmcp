@@ -5,6 +5,7 @@ function Stop-VM($Name, [switch]$Force) { Check-Name $Name; Remove-Item $env:FAK
 function New-PSSession($VMName, $Credential) {
   Check-Name $VMName
   if ($Credential.GetNetworkCredential().Password -ne 'guest-pw') { throw 'bad credential' }
+  Add-Content -LiteralPath $env:FAKE_LOG -Value 'new-session'
   'session'
 }
 function Remove-PSSession($s) { }

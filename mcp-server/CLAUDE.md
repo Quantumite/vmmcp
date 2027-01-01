@@ -28,7 +28,9 @@ it first, then both sides. Paths and commands below are relative to this folder.
   holds the token: see `_private_dir`.
 - Never assume that the guest has the host's OS or processor.
 - Run a platform's tool through `locate.tool`, never by a bare name: MCP clients may drop PATH.
-- Temporary files are always deleted, on failure too.
+- Temporary files are always deleted, on failure too. Cleanup that awaits goes inside
+  `with procs.cleanup(seconds):`. An MCP client that cancels a call cancels every await in it,
+  also in a `finally`.
 
 ## Tests
 

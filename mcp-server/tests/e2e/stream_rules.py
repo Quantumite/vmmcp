@@ -8,8 +8,9 @@ the machine that can open the endpoint (for Proxmox serial sockets, the node, as
 may be using the endpoint. --windows sends a Windows command.
 
 - Rule 3: while a command runs, a frame with a bad token gets 401 and the command still finishes.
-- Vsock only: connections that send no request with the right token are closed after 10 seconds, so 32
-  of them cannot keep the host out; one that sent the token stays open.
+- Vsock only: with 32 connections open that sent nothing, the host still gets in at once, and the
+  one that waited longest is closed for it. The others are closed after 10 seconds. With 32 open
+  that sent the token, one more is refused, and none of the 32 is closed.
 
 Both need an agent newer than 0.2.0.
 """
@@ -119,11 +120,15 @@ def bad_token_changes_nothing() -> None:
 def silent_vsock_connections() -> None:
     start = time.monotonic()
     silent = [Channel() for _ in range(32)]
-    extra = Channel()
-    report("a 33rd connection is refused at once", extra.closed_within(2), f"32 were open after {time.monotonic() - start:.1f}s")
+    opened = time.monotonic() - start
+    host = Channel()
+    status = host.health(token)
+    gave_way = silent[0].closed_within(2)
+    detail = f"status {status} after {time.monotonic() - start - opened:.2f}s, with 32 silent ones open; the oldest was closed: {gave_way}"
+    report("the host gets in past 32 silent connections, and the oldest gives way", status == 200 and gave_way, detail)
     time.sleep(max(0.0, 11 - (time.monotonic() - start)))
-    gone = sum(c.closed_within(1) for c in silent)
-    report("silent connections are closed after 10 seconds", gone == 32, f"{gone} of 32")
+    gone = sum(c.closed_within(1) for c in silent[1:])
+    report("the other silent connections are closed after 10 seconds", gone == 31, f"{gone} of 31")
     wrong = Channel()
     status = wrong.health("not-the-token")
     report("a bad token does not keep a connection", status == 401 and wrong.closed_within(11), f"status {status}")
@@ -132,7 +137,16 @@ def silent_vsock_connections() -> None:
     time.sleep(12)
     second = good.health(token)
     report("the host's own connection stays open", first == second == 200, f"status {first}, and {second} after 12s")
-    for c in [*silent, extra, wrong, good]:
+    # host and good have sent the token. 30 more make 32, and then none of them gives way.
+    own = [host, good]
+    while len(own) < 32:
+        own.append(Channel())
+        own[-1].health(token)
+    extra = Channel()
+    refused = extra.closed_within(2)
+    alive = sum(c.health(token) == 200 for c in own)
+    report("with 32 that sent the token, one more is refused and none is closed", refused and alive == 32, f"refused: {refused}; {alive} of 32 still answer")
+    for c in [*silent, extra, wrong, *own]:
         c.close()
 
 

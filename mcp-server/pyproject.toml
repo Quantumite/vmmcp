@@ -1,6 +1,6 @@
 [project]
 name = "vmmcp"
-version = "0.1.0"
+version = "0.2.0"
 description = "MCP server that lets an LLM work on virtual machines through a small agent"
 readme = "README.md"
 license = "MIT"

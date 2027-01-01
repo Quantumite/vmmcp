@@ -13,7 +13,7 @@ body:
     attributes:
       label: Version
       description: "`vmmcp --version` on the host and `vm-agent version` in the guest."
-      placeholder: "server 0.1.0, agent 0.1.0"
+      placeholder: "server 0.2.0, agent 0.2.0"
     validations:
       required: true
 

@@ -13,4 +13,5 @@ function Copy-Item($ToSession, $FromSession, $LiteralPath, $Destination) {
   if ($FromSession) { Add-Content -LiteralPath $env:FAKE_LOG -Value 'copy-from-guest' }
   Microsoft.PowerShell.Management\Copy-Item -LiteralPath $LiteralPath -Destination $Destination
 }
-function Invoke-Command($Session, $ArgumentList, $ScriptBlock) { & $ScriptBlock @ArgumentList }
+# As an array: one string alone would be handed over a character at a time.
+function Invoke-Command($Session, $ArgumentList, $ScriptBlock) { $list = @($ArgumentList); & $ScriptBlock @list }

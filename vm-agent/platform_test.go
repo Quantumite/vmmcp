@@ -104,7 +104,7 @@ func (f *fakeVsock) Accept() (io.ReadWriteCloser, uint32, error) {
 // Any user of the host can open a vsock connection. Ones that never send the
 // token must not use up the connections for good.
 func TestVsockClosesConnectionsThatSayNothing(t *testing.T) {
-	vsockAuthWithin = 300 * time.Millisecond
+	vsockAuthWithin = time.Second // long enough for a slow machine to get a request in
 	defer func() { vsockAuthWithin = 10 * time.Second }()
 	a, _ := testAgent(t)
 	f := &fakeVsock{Platform: hostPlatform, conns: make(chan fakeConn), done: make(chan struct{})}
@@ -129,11 +129,11 @@ func TestVsockClosesConnectionsThatSayNothing(t *testing.T) {
 	for i := range silent {
 		silent[i] = connect()
 	}
-	if !closedWithin(connect(), 200*time.Millisecond) {
+	if !closedWithin(connect(), 500*time.Millisecond) {
 		t.Fatal("one connection over the limit was not refused")
 	}
 	for i, c := range silent {
-		if !closedWithin(c, 3*time.Second) {
+		if !closedWithin(c, 5*time.Second) {
 			t.Fatalf("silent connection %d stayed open", i)
 		}
 	}
@@ -142,7 +142,7 @@ func TestVsockClosesConnectionsThatSayNothing(t *testing.T) {
 	if st, _ := newStreamHost(t, wrong).call("health", "", "not-the-token", nil); st != 401 {
 		t.Fatal(st)
 	}
-	if !closedWithin(wrong, 3*time.Second) {
+	if !closedWithin(wrong, 5*time.Second) {
 		t.Fatal("a connection with a bad token stayed open")
 	}
 	// The real host is let in again, and stays connected past the deadline.

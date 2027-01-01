@@ -111,8 +111,9 @@ For Linux guests on KVM/QEMU. Install with `--vsock 8765`. Give the VM a vsock d
 
 The host needs the `vhost_vsock` module (`/dev/vhost-vsock`). It then connects to CID 42, port 8765.
 The agent accepts only the host, not programs in the VM or other VMs, and still asks for the token.
-Several connections can be open at once. One that sends no request with the right token within 10
-seconds is closed, so that other users of the host cannot use them all up. Windows guests and Hyper-V sockets are not supported yet:
+Up to 32 connections can be open at once. One that sends no request with the right token within 10
+seconds is closed, so that connections which say nothing cannot hold them for good. A program on the
+host that keeps opening new ones can still get the host refused for a while; it cannot run anything. Windows guests and Hyper-V sockets are not supported yet:
 `ListenVsock` in `vsock_windows.go` is the place to add them.
 
 ## Settings
@@ -228,9 +229,9 @@ go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 End-to-end tests with the MCP server are in `../mcp-server/tests`.
 
 `install.ps1` has two tests. `install_test.ps1` needs no elevation and changes nothing outside a
-temporary folder; CI runs it in Windows PowerShell and PowerShell 7. `install_guest_test.ps1` installs,
-upgrades and is refused on a real install: run it elevated in a Windows test guest only (its first
-lines say what it does).
+temporary folder. `install_guest_test.ps1` installs, upgrades and is refused on a real install: run it
+elevated in a Windows test guest only (its first lines say what it does). CI runs both in Windows
+PowerShell and PowerShell 7, the second on the runner, which nobody keeps.
 
 **On Windows** the linter runs too, for both systems. `go install` puts it in `%USERPROFILE%\go\bin`,
 which must be on `PATH`:

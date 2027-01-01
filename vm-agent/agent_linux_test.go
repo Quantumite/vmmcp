@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -125,6 +126,50 @@ func TestPutDoesNotFollowASwappedTemporaryFile(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(victim); string(b) != "secret" {
 		t.Fatalf("the put changed another file: %q", b)
+	}
+}
+
+// The same for the owner, which only root can change and which the test above cannot see: the
+// owner goes on the open file, so a link put in its place is not followed.
+func TestKeepOwnerDoesNotFollowASwappedFile(t *testing.T) {
+	if os.Getuid() != 0 {
+		t.Skip("only root can give a file to another user")
+	}
+	dir := t.TempDir()
+	victim := filepath.Join(dir, "victim")
+	os.WriteFile(victim, []byte("secret"), 0o600)
+	old := filepath.Join(dir, "old")
+	os.WriteFile(old, nil, 0o644)
+	if err := os.Chown(old, 65534, 65534); err != nil {
+		t.Fatal(err)
+	}
+	replaced, err := os.Stat(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp, err := os.CreateTemp(dir, "tmp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tmp.Close()
+	if err := os.Rename(tmp.Name(), tmp.Name()+".moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victim, tmp.Name()); err != nil {
+		t.Fatal(err)
+	}
+	linuxPlatform{}.KeepOwner(tmp, replaced)
+	uid := func(st fs.FileInfo, err error) uint32 {
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st.Sys().(*syscall.Stat_t).Uid
+	}
+	if got := uid(os.Stat(victim)); got != 0 {
+		t.Fatalf("the link's target was given to user %d", got)
+	}
+	if got := uid(tmp.Stat()); got != 65534 {
+		t.Fatalf("the new file belongs to user %d, not to the owner of the file it replaces", got)
 	}
 }
 

@@ -11,7 +11,7 @@ $tokens = $null; $problems = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'install.ps1'), [ref]$tokens, [ref]$problems)
 if ($problems) { throw "install.ps1 does not parse: $problems" }
 $ast.FindAll({ $args[0] -is [Management.Automation.Language.FunctionDefinitionAst] }, $false) |
-  Where-Object { $_.Name -in 'New-LockedFolder', 'Assert-Owner' } | ForEach-Object { Invoke-Expression $_.Extent.Text }
+  Where-Object { $_.Name -in 'New-LockedFolder', 'Set-LockedAccess', 'Assert-Owner' } | ForEach-Object { Invoke-Expression $_.Extent.Text }
 
 function Assert-Throws([scriptblock]$Code, [string]$Like) {
   try { & $Code } catch { if ("$_" -like $Like) { return }; throw "wrong error: $_" }
@@ -28,6 +28,14 @@ try {
   $acl = Get-Acl -LiteralPath $dir
   $access = $acl.GetSecurityDescriptorSddlForm('Access')
   if (-not $acl.AreAccessRulesProtected -or $access -ne 'D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)') { throw "wrong access list: $access" }
+
+  # Locking a folder again removes what someone added to its list meanwhile. Everyone is S-1-1-0.
+  icacls.exe $dir /grant '*S-1-1-0:(OI)(CI)F' /q | Out-Null
+  if ((Get-Acl -LiteralPath $dir).GetSecurityDescriptorSddlForm('Access') -notlike '*;WD)*') { throw 'the test could not add to the list' }
+  Set-LockedAccess $dir
+  $acl = Get-Acl -LiteralPath $dir
+  $access = $acl.GetSecurityDescriptorSddlForm('Access') -replace '^D:PAI', 'D:P'
+  if (-not $acl.AreAccessRulesProtected -or $access -ne 'D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)') { throw "wrong access list after locking again: $access" }
 
   # Its owner is accepted when listed, and refused when not.
   $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value

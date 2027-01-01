@@ -351,6 +351,23 @@ guest:
     request right after close-all started a new helper in under a second, and the first helper's
     handle `3-<tag>-1` was 404 although the new helper also had a program 1.
 
+**More on the Linux guest**, with the agent from this branch installed over 0.1.0 by `install.sh`
+(which kept the account, token and channels), first as the `vm-agent` user and then with
+`--full-control`:
+
+- An open session kept working across the agent's upgrade and restart, without reopening.
+- A command's stdin is `/dev/null`, so nothing can wait for input. `read`, `cat`, Python's `input()`,
+  `sudo` and `sudo -S`, `su`, `ssh-keygen`'s overwrite prompt and `less` all ended at once; `apt-get
+  remove` without `-y` printed its `[Y/n]` prompt, then `Abort.`, exited 1 and removed nothing.
+- `apt-get update` with no internet took 7 seconds and exited 0: its failures are only `W:` lines.
+- `session: "desktop"`, `list_desktop`, `close_program` and `detach` without a session are refused
+  with a message saying that the desktop helper needs a Windows guest.
+- The COM-port channel from a server that is not elevated fails at once with "The hypervisor lets
+  only administrators open this pipe".
+- `systemctl reboot` through `run_command` answered normally, with the reboot queued. The kernel
+  started 2 seconds later and the agent listened on both channels 4 seconds after that; the next
+  command went through the same open session. The journal shows one new boot, so it ran once.
+
 Still open:
 
 - A put over COM2 to a Windows file that the agent's account cannot replace sometimes ended as an

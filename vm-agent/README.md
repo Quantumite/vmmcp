@@ -210,7 +210,8 @@ Go 1.27 or later. The one dependency, `golang.org/x/sys`, is downloaded by the f
 CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o vm-agent .
 ./build.sh                                   # every ready-made binary, into dist/
 go test -race ./...
-golangci-lint run                            # with GOOS=windows too; settings in .golangci.yml
+go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0  # once; the version CI uses
+GOOS=linux golangci-lint run                 # and GOOS=windows; settings in .golangci.yml
 go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 ./test-arch.sh                               # the same tests on other architectures, emulated
 ./test-vm.sh amd64 VMLINUZ                   # inside a throwaway QEMU VM, over its serial ports
@@ -232,6 +233,13 @@ on Windows. Check these first, in this order:
    See `scriptCommand` in `ops.go`.
 4. A COM port in the VM. The timeouts in `serial_windows.go` are a 5 ms gap or half a second. The
    setting usually advised, all ones, never returned a read under Wine, so it is not used.
+
+The linter runs on Windows too, for both systems. `go install` puts it in `%USERPROFILE%\go\bin`, which
+must be on `PATH`:
+
+```powershell
+$env:GOOS = 'linux'; golangci-lint run; $env:GOOS = 'windows'; golangci-lint run; Remove-Item Env:GOOS
+```
 
 For Wine, map a COM port with `reg add "HKLM\Software\Wine\Ports" /v COM5 /d /tmp/ptylink`, then run
 `TestExternalSerial` with `VM_AGENT_PTY_LINK=/tmp/ptylink` and `VM_AGENT_PTY_CMD` set to the command

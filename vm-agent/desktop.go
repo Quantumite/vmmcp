@@ -95,40 +95,6 @@ func parseClose(body []byte) (closeRequest, error) {
 	return req, err
 }
 
-// Answers to desktop and close, as PROTOCOL.md gives them.
-type (
-	programInfo struct {
-		Handle  string   `json:"handle"`
-		PID     int      `json:"pid"`
-		Command string   `json:"command"`
-		Windows []string `json:"windows"`
-	}
-	sessionInfo struct {
-		ID       uint32        `json:"id"`
-		User     string        `json:"user"`
-		State    string        `json:"state"`
-		Helper   bool          `json:"helper"`
-		Programs []programInfo `json:"programs"`
-	}
-	desktopList struct {
-		Sessions []sessionInfo `json:"sessions"`
-	}
-	helperList struct { // the helper's own answer to desktop
-		Programs []programInfo `json:"programs"`
-	}
-	closedProgram struct {
-		Handle   string   `json:"handle"`
-		How      string   `json:"how"` // exited, killed or gone
-		ExitCode *int     `json:"exit_code"`
-		Windows  []string `json:"windows"`
-	}
-	closeResult struct {
-		Programs []closedProgram `json:"programs"`
-		// Errors names the sessions whose helper could not close everything.
-		Errors []string `json:"errors,omitempty"`
-	}
-)
-
 func (a *Agent) desktopOp(ctx context.Context) (any, error) {
 	if a.helper != nil {
 		return a.helper.list(), nil

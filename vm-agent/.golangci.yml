@@ -14,6 +14,7 @@ linters:
     errcheck:
       exclude-functions:
         - golang.org/x/sys/windows.CloseHandle # best-effort cleanup, like Close
+        - golang.org/x/sys/windows.CloseServiceHandle
     gosec:
       excludes:
         # Running the commands and opening the files that the authenticated caller names is this

@@ -93,8 +93,8 @@ ssh vmmcp@192.168.56.10 'sudo sh install.sh --listen 192.168.56.10:8765 --serial
 userland (`VBoxService`) is needed, and the Additions' own kernel modules need not build. The installer
 on VirtualBox's `VBoxGuestAdditions.iso` stops if `bzip2` is missing, as it is in the cloud image:
 install it, or put a stand-in for `bzip2 -d -c FILE` first on the installer's `PATH`. Then make a guest
-account for guest control, in group `vm-agent` so that `vm-agent oneshot` can read the token, and give
-it a password. VirtualBox needs one; keep it in a file beside the token.
+account for guest control with a home folder (`useradd -m`), in group `vm-agent` so that `vm-agent
+oneshot` can read the token, and give it a password. Requests go into `.vmmcp` in that home folder. VirtualBox needs one; keep it in a file beside the token.
 
 ## 2. Windows guest
 
@@ -210,6 +210,15 @@ Fixed:
   now asks Guest Additions first (`VBoxManage controlvm NAME shutdown`), which shut Windows down in 10
   seconds and Linux in 7. Without Additions that command fails at once ("Could not open guest session"),
   and the power button is pressed as before.
+
+- **A copy from the guest went on after `VBoxManage` was killed** (found with the security fixes that
+  follow 0.2.0). The server stops a copy whose file grows past `max_file_bytes`, but the VM's own
+  process writes that file: all 900 MiB of a test answer arrived, the guest session stayed open, and
+  the file could not be deleted meanwhile. The server now also closes the session (`guestcontrol NAME
+  closesession --session-name "*- copyfrom"`, which needs no guest login). With that,
+  [`security.py`](README.md#the-test-clients) passed on the Linux guest: the copy ended when 3.9 MB had
+  arrived, and no file or session was left. Requests went into `/home/NAME/.vmmcp`, mode 700. Not run
+  again on the Windows guest.
 
 Answered:
 

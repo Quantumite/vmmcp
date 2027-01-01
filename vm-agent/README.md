@@ -227,6 +227,11 @@ go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
 End-to-end tests with the MCP server are in `../mcp-server/tests`.
 
+`install.ps1` has two tests. `install_test.ps1` needs no elevation and changes nothing outside a
+temporary folder; CI runs it in Windows PowerShell and PowerShell 7. `install_guest_test.ps1` installs,
+upgrades and is refused on a real install: run it elevated in a Windows test guest only (its first
+lines say what it does).
+
 **On Windows** the linter runs too, for both systems. `go install` puts it in `%USERPROFILE%\go\bin`,
 which must be on `PATH`:
 

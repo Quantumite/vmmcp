@@ -17,6 +17,33 @@ config file.
   [docs/desktop-helper.md](docs/desktop-helper.md). The smoke test client is now
   `mcp-server/tests/e2e/smoke.py`.
 
+### Security
+
+Upgrade the agents as well as the server for these, and run `install.ps1` again on Windows guests.
+
+- Server: a guest tools request, which holds the token, was a file that every user of a Linux guest
+  could read while it existed, on KVM and Proxmox: the QEMU guest agent makes files with mode 0666.
+  Those requests now go into `/run/vmmcp`, which the server makes for root only. If a guest has no
+  `/run` or the guest agent may not write there, the request fails and says to set `guest_temp_dir`.
+  On VMware and VirtualBox Linux guests the file is still in `/tmp`: set `guest_temp_dir` to a
+  private folder where other people have accounts in the guest.
+- Server: an agent's answer is now cut off at `max_file_bytes` on every channel while it arrives. A
+  guest could send an answer without end and fill the host's memory.
+- Agent on Linux: `put` sets the new file's owner and mode on the open file, not by name. Someone who
+  may write to the destination folder could swap the temporary file for a link, and an agent that runs
+  as root then changed the mode and owner of the file the link led to.
+- Agent on Windows: `install.ps1` makes `%ProgramData%\vm-agent` with its access list already set,
+  and stops if the folder, or anything in it, belongs to someone who is not an administrator. Any
+  user could make that folder before the first install and keep the right to read the token.
+- Agent: a frame with a bad token no longer ends the request in progress on a serial port, pipe or
+  vsock. The token is checked first and nothing else changes (`protocol/PROTOCOL.md`, rule 3).
+- Agent: a vsock connection that sends no request with the right token within 10 seconds is closed.
+  32 silent connections, which any user of the host could open, used to keep the real host out.
+- Agent: a request without the token gets its 401 at once and the connection is closed, also when it
+  announced a body and never sent one.
+- Releases: the package check (twine) runs from `uv.lock` in a job of its own, setuptools and uv are
+  pinned, and the job that signs the attestations runs nothing but the signing.
+
 ### Fixed
 
 - Agent: an unknown operation is 400 over HTTP too, as over a serial port or vsock (it was 404, which

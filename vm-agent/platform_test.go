@@ -102,8 +102,8 @@ func (f *fakeVsock) Accept() (io.ReadWriteCloser, uint32, error) {
 }
 
 // Any user of the host can open a vsock connection. Ones that never send the
-// token must not use up the connections for good.
-func TestVsockClosesConnectionsThatSayNothing(t *testing.T) {
+// token must not keep the real host out, neither for good nor for 10 seconds.
+func TestVsockMakesRoomForTheHost(t *testing.T) {
 	vsockAuthWithin = time.Second // long enough for a slow machine to get a request in
 	defer func() { vsockAuthWithin = 10 * time.Second }()
 	a, _ := testAgent(t)
@@ -124,20 +124,31 @@ func TestVsockClosesConnectionsThatSayNothing(t *testing.T) {
 		_, err := c.Read(make([]byte, 1))
 		return errors.Is(err, io.EOF)
 	}
+	healthy := func(h *streamHost) {
+		t.Helper()
+		if st, b := h.call("health", "", testToken, nil); st != 200 {
+			t.Fatalf("%d %s", st, b)
+		}
+	}
 
+	// With every place taken by a silent connection, the host still gets in at
+	// once, and the one that waited longest gives way.
 	silent := make([]net.Conn, maxVsockConns)
 	for i := range silent {
 		silent[i] = connect()
 	}
-	if !closedWithin(connect(), 500*time.Millisecond) {
-		t.Fatal("one connection over the limit was not refused")
+	first := newStreamHost(t, connect())
+	healthy(first)
+	if !closedWithin(silent[0], 500*time.Millisecond) {
+		t.Fatal("the oldest silent connection did not give way")
 	}
-	for i, c := range silent {
+	// The rest are closed for saying nothing.
+	for i, c := range silent[1:] {
 		if !closedWithin(c, 5*time.Second) {
-			t.Fatalf("silent connection %d stayed open", i)
+			t.Fatalf("silent connection %d stayed open", i+1)
 		}
 	}
-	// A bad token does not count either.
+	// A bad token does not count as the token.
 	wrong := connect()
 	if st, _ := newStreamHost(t, wrong).call("health", "", "not-the-token", nil); st != 401 {
 		t.Fatal(st)
@@ -145,13 +156,66 @@ func TestVsockClosesConnectionsThatSayNothing(t *testing.T) {
 	if !closedWithin(wrong, 5*time.Second) {
 		t.Fatal("a connection with a bad token stayed open")
 	}
-	// The real host is let in again, and stays connected past the deadline.
-	h := newStreamHost(t, connect())
-	for range 2 {
-		if st, b := h.call("health", "", testToken, nil); st != 200 {
-			t.Fatalf("%d %s", st, b)
+
+	// Connections that sent the token stay past the deadline, and none of them
+	// gives way: with all places theirs, one more is refused.
+	hosts := []*streamHost{first}
+	for len(hosts) < maxVsockConns {
+		h := newStreamHost(t, connect())
+		healthy(h)
+		hosts = append(hosts, h)
+	}
+	time.Sleep(2 * vsockAuthWithin)
+	if !closedWithin(connect(), 500*time.Millisecond) {
+		t.Fatal("one connection over the limit was not refused")
+	}
+	for _, h := range hosts {
+		healthy(h)
+	}
+}
+
+// What a host that gave up left behind is deleted by a later request, and
+// nothing else is.
+func TestOneshotSweepsStaleFiles(t *testing.T) {
+	dir := t.TempDir()
+	old := time.Now().Add(-staleAfter - time.Hour)
+	write := func(name string, at time.Time) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
 		}
-		time.Sleep(2 * vsockAuthWithin)
+		if err := os.Chtimes(p, at, at); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	var gone, kept []string
+	for _, n := range []string{"vmmcp-0a1b.resp", "vmmcp-0a1b.req", "vmmcp-0a1b.req.p00003", ".vm-agent-123.tmp"} {
+		gone = append(gone, write(n, old))
+	}
+	for _, n := range []string{"vmmcp-ffff.resp", "vmmcp-ffff.req", "vmmcp-ffff.req.p00003", ".vm-agent-456.tmp"} {
+		kept = append(kept, write(n, time.Now())) // a request that is still running
+	}
+	for _, n := range []string{"vmmcp-smoke.bin", "notes.resp", "my-vmmcp-0a1b.resp", "vm-agent-123.tmp"} {
+		kept = append(kept, write(n, old)) // someone else's
+	}
+	folder := filepath.Join(dir, "vmmcp-dir.resp")
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	os.Chtimes(folder, old, old)
+	kept = append(kept, folder)
+
+	sweepOneshot(dir, time.Now())
+	for _, p := range gone {
+		if _, err := os.Lstat(p); err == nil {
+			t.Errorf("%s was left", filepath.Base(p))
+		}
+	}
+	for _, p := range kept {
+		if _, err := os.Lstat(p); err != nil {
+			t.Errorf("%s was deleted", filepath.Base(p))
+		}
 	}
 }
 

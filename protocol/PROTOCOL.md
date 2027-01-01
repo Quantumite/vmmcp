@@ -173,10 +173,16 @@ For Linux guests on KVM/QEMU. The agent listens on a vsock port, 8765 by convent
 connects to (guest CID, port). Each connection is one channel with the stream frames above; up to 32
 can be open at once. The agent closes a connection from any CID but the host's (2) without reading it.
 It also closes a connection that has sent no request with the right token within 10 seconds of
-connecting, so that connections which say nothing cannot hold the 32 for good. A host therefore
-connects when it has a request to send, not before. This does not stop a program on the host that
-keeps opening new connections: while it does, the real host may be refused ("too many are open")
-and has to try again. Connections that have sent the token are not affected.
+connecting. A host therefore connects when it has a request to send, not before.
+
+Any user of the host can open these connections, so the 32 must not be theirs to keep. When 32 are
+open and one more arrives, the agent closes the one that has waited longest without sending the
+token, and takes the new one. Only when all 32 have sent the token is the new one refused. A
+connection that has sent the token is never closed to make room.
+
+What this does not stop: a program on the host that opens connections faster than the host sends
+its first request can get the host's new connection closed before that request is read. The request
+then did not run. The host cannot tell that from any other lost connection, and reports it as one.
 
 ## Desktop helper (Windows)
 
@@ -309,7 +315,13 @@ vm-agent oneshot -in REQ -out RESP [-rm-in] [-b64] [-config FILE]
 - With `-rm-in`, which hosts always pass, REQ is deleted even if it cannot be parsed, because it holds
   the token: as soon as it is read, or for a request over 8 MiB (a large put) when it is answered.
 - `-config` defaults to the path the installer uses, so hosts leave it out.
-- RESP is written under a temporary name and renamed. The host deletes it.
+- RESP is written under a temporary name (`.vm-agent-*.tmp`) and renamed. The host deletes it.
+- The host names REQ and RESP `vmmcp-` and random hex digits, with `.req` and `.resp`; parts of a
+  request that it joins in the guest are `REQ.p00000` and so on. A host that gave up, after a
+  timeout or a cancelled call, never comes back for its answer. So before it reads REQ, the agent
+  deletes from the folders of REQ and RESP every file that is more than a day old and named
+  `vmmcp-*.req`, `vmmcp-*.req.p*`, `vmmcp-*.resp` or `.vm-agent-*.tmp`. It deletes files only, never
+  links or folders.
 - Exit code 0 whenever RESP was written, including for an HTTP error status.
 
 ## Serial port settings

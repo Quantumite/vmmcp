@@ -88,6 +88,9 @@ Which channel uses what:
 - All paths must be absolute, otherwise 400.
 - A JSON body (exec, copy, close) may be at most 4 MiB, otherwise 413. A program's source code sent
   with `interpreter` counts, so a larger one goes in with put.
+- An answer is never larger than the largest file the agent serves (`max_file_bytes`, 1 GiB unless
+  its config says otherwise). A host sets a limit of its own and stops reading at it: the agent is
+  in the guest, and the guest is not trusted.
 - **Errors** use HTTP status numbers in both encodings, with JSON `{"error": str}`:
   400 bad request, 401 bad token, 403 permission denied, 404 no such file or handle,
   409 no such desktop (nobody signed in, several users and no session id, or the helper did not
@@ -139,7 +142,8 @@ Ack frame header, with an empty body:
    before the next frame. This is the flow control, so a slow serial port is never overrun.
    The last frame is not acked: the response answers a request, and nothing answers a response.
 3. **Early errors.** The agent may send an error response instead of an ack. The host then stops
-   sending. Check the token on `seq` 0, before accepting any data.
+   sending. Check the token on `seq` 0, before accepting any data and before rule 4: a request with
+   a bad token gets 401 and changes nothing, so the request in progress goes on.
 4. **One request at a time** per channel. A `seq` 0 request with a new `id` means the host gave up
    or restarted: drop any half-received request (delete its temporary file) or half-sent response,
    and kill the running command.
@@ -164,6 +168,9 @@ Ack frame header, with an empty body:
 For Linux guests on KVM/QEMU. The agent listens on a vsock port, 8765 by convention, and the host
 connects to (guest CID, port). Each connection is one channel with the stream frames above; up to 32
 can be open at once. The agent closes a connection from any CID but the host's (2) without reading it.
+It also closes a connection that has sent no request with the right token within 10 seconds of
+connecting, so that connections which say nothing cannot use up the 32. A host therefore connects
+when it has a request to send, not before.
 
 ## Desktop helper (Windows)
 

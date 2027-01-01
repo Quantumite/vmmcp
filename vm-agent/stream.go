@@ -122,16 +122,37 @@ type streamConn struct {
 	mu  sync.Mutex // guards writes and cur
 	cur *streamReq
 	wg  sync.WaitGroup
+
+	authed   chan struct{} // closed by the first request with the right token
+	authOnce sync.Once
 }
 
 // serveStream handles requests until the port fails or closes, and closes it.
 func (a *Agent) serveStream(ctx context.Context, name string, port io.ReadWriteCloser) error {
+	return a.serveStreamWithin(ctx, name, port, 0)
+}
+
+// serveStreamWithin is serveStream for a channel that anyone on the other side
+// can open, such as a vsock connection: unless authWithin is 0, the port is
+// closed if no request with the right token has arrived by then.
+func (a *Agent) serveStreamWithin(ctx context.Context, name string, port io.ReadWriteCloser, authWithin time.Duration) error {
 	ctx, cancel := context.WithCancel(ctx)
-	c := &streamConn{a: a, name: name, port: port}
+	c := &streamConn{a: a, name: name, port: port, authed: make(chan struct{})}
 	defer c.wg.Wait()
 	defer c.drop()
 	defer port.Close() // first: it releases a write that holds the lock drop needs
 	defer cancel()
+	if authWithin > 0 {
+		t := time.AfterFunc(authWithin, func() {
+			select {
+			case <-c.authed:
+			default:
+				a.log.Warn("closed a connection that sent no request with the right token", "port", name)
+				port.Close() // the read below then fails, and this function returns
+			}
+		})
+		defer t.Stop()
+	}
 
 	chunks, readErr := make(chan []byte, 16), make(chan error, 1)
 	go func() {
@@ -194,6 +215,15 @@ func (c *streamConn) drop() {
 	}
 }
 
+// refuse answers 401 to a request that never became the current one.
+func (c *streamConn) refuse(id string) {
+	seq, more := 0, false
+	b := encodeFrame(frameHeader{V: 1, ID: id, Status: 401, Seq: &seq, More: &more}, errBody(errf(401, "bad token")))
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, _ = c.port.Write(b) // the caller logged it; the host may have gone
+}
+
 // send writes a frame if r is still the current request.
 func (c *streamConn) send(r *streamReq, h frameHeader, body []byte) error {
 	h.V, h.ID = 1, r.id
@@ -230,6 +260,16 @@ func (c *streamConn) handle(ctx context.Context, f *frame) {
 		if h.Op == "" || (r != nil && r.id == h.ID) {
 			return
 		}
+		// The token comes before anything else: a frame without it must not end
+		// the request in progress. The helper's pipe has no token: the pipe's
+		// access list and the checks at connection time stand for it (see
+		// helper_windows.go).
+		if c.a.helper == nil && !c.a.authorized(h.Token) {
+			c.a.logRequest("stream", c.name, "unauthorized", 401, time.Now(), nil)
+			c.refuse(h.ID)
+			return
+		}
+		c.authOnce.Do(func() { close(c.authed) })
 		c.drop()
 		pr, pw := io.Pipe()
 		r = &streamReq{id: h.ID, body: pw, acks: make(chan int, 1)}
@@ -238,16 +278,6 @@ func (c *streamConn) handle(ctx context.Context, f *frame) {
 		c.mu.Lock()
 		c.cur = r
 		c.mu.Unlock()
-		// The helper's pipe has no token: the pipe's access list and the checks
-		// at connection time stand for it (see helper_windows.go).
-		if c.a.helper == nil && !c.a.authorized(h.Token) {
-			r.idle.Stop()
-			pr.Close()
-			err := errf(401, "bad token")
-			c.a.logRequest("stream", c.name, "unauthorized", 401, time.Now(), nil)
-			_, _ = c.respond(r, 401, bytes.NewReader(errBody(err))) // logged above; the host may have gone
-			return
-		}
 		c.wg.Add(1)
 		go func() {
 			defer c.wg.Done()

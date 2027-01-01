@@ -21,8 +21,8 @@ type Platform interface {
 	Start(cmd *exec.Cmd, marker string) (ProcTree, error)
 	// ExitCode turns an exit state into the number a shell would report.
 	ExitCode(*os.ProcessState) int
-	// KeepOwner gives path the owner of the file that it is about to replace.
-	KeepOwner(path string, old fs.FileInfo)
+	// KeepOwner gives the open file f the owner of the file that it is about to replace.
+	KeepOwner(f *os.File, old fs.FileInfo)
 	// Executable reports whether the system would run a file with this mode.
 	Executable(fs.FileInfo) bool
 	// OpenSerial opens a serial port in raw 8N1 mode. Close must release a

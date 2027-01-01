@@ -254,7 +254,7 @@ func (t *procTree) member(pid uint32) string {
 
 func (windowsPlatform) ExitCode(s *os.ProcessState) int { return s.ExitCode() }
 
-func (windowsPlatform) KeepOwner(string, fs.FileInfo) {}
+func (windowsPlatform) KeepOwner(*os.File, fs.FileInfo) {}
 
 // Windows decides by the file name, not by a mode.
 func (windowsPlatform) Executable(fs.FileInfo) bool { return true }

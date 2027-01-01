@@ -100,6 +100,34 @@ func TestPutKeepsModeAndLink(t *testing.T) {
 	}
 }
 
+// Whoever owns the folder can replace the put's temporary file with a link
+// while the upload runs. A root agent must not then change the link's target.
+func TestPutDoesNotFollowASwappedTemporaryFile(t *testing.T) {
+	a, _ := testAgent(t)
+	victim := filepath.Join(t.TempDir(), "victim")
+	os.WriteFile(victim, []byte("secret"), 0o600)
+	target := filepath.Join(t.TempDir(), "target")
+	os.WriteFile(target, []byte("old"), 0o644)
+	chmod = func(f *os.File, mode fs.FileMode) error {
+		if err := os.Rename(f.Name(), f.Name()+".moved"); err != nil {
+			t.Error(err)
+		}
+		if err := os.Symlink(victim, f.Name()); err != nil {
+			t.Error(err)
+		}
+		return f.Chmod(mode)
+	}
+	defer func() { chmod = (*os.File).Chmod }()
+	_, _ = a.put(target, strings.NewReader("new"), true) // whether it succeeds is not the point
+	st, err := os.Stat(victim)
+	if err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("the put changed another file's mode: %v %v", st.Mode(), err)
+	}
+	if b, _ := os.ReadFile(victim); string(b) != "secret" {
+		t.Fatalf("the put changed another file: %q", b)
+	}
+}
+
 func TestGetProcAndFIFO(t *testing.T) {
 	a, _ := testAgent(t)
 	c := startStream(t, a).call
@@ -186,8 +214,8 @@ func TestPutAndRunProgram(t *testing.T) {
 		t.Fatal(st.Mode())
 	}
 	// Refused: an error, and nothing left behind.
-	chmod = func(string, fs.FileMode) error { return fs.ErrPermission }
-	defer func() { chmod = os.Chmod }()
+	chmod = func(*os.File, fs.FileMode) error { return fs.ErrPermission }
+	defer func() { chmod = (*os.File).Chmod }()
 	if _, err := a.put(path("refused"), bytes.NewReader(program), true); errStatus(err) != 403 {
 		t.Fatal(err)
 	}

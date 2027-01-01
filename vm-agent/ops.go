@@ -371,7 +371,8 @@ func writeFileSync(path string, data []byte, mode fs.FileMode) error {
 	return f.Close()
 }
 
-var chmod = os.Chmod // replaced in tests
+// chmod sets the mode of an open file. Replaced in tests.
+var chmod = (*os.File).Chmod
 
 type putResult struct {
 	Bytes  int64  `json:"bytes"`
@@ -412,14 +413,16 @@ func (a *Agent) put(path string, r io.Reader, executable bool) (*putResult, erro
 	mode := fs.FileMode(0o644)
 	if old != nil {
 		mode = old.Mode().Perm()
-		a.platform.KeepOwner(tmp.Name(), old)
+		a.platform.KeepOwner(tmp, old)
 	}
 	if executable {
 		mode |= mode & 0o444 >> 2
 	}
 	// Shared folders often refuse this. The file then keeps the private mode it
 	// was created with, or whatever the share imposes, so nothing is opened up.
-	if err := chmod(tmp.Name(), mode); err != nil {
+	// Owner and mode are set on the open file, never by name: whoever owns the
+	// folder can put a link to another file under the temporary name meanwhile.
+	if err := chmod(tmp, mode); err != nil {
 		// Some shares mark every file executable by themselves.
 		if st, serr := tmp.Stat(); executable && (serr != nil || !a.platform.Executable(st)) {
 			return nil, errf(403, "cannot make the file executable: %v", err)

@@ -57,8 +57,10 @@ func TestHostArch(t *testing.T) {
 // Shared folders may refuse chmod. A copy there must still work, over an old
 // file as well as a new one.
 func TestCopyWhereChmodIsRefused(t *testing.T) {
-	chmod = func(p string, _ fs.FileMode) error { return &fs.PathError{Op: "chmod", Path: p, Err: fs.ErrPermission} }
-	defer func() { chmod = os.Chmod }()
+	chmod = func(f *os.File, _ fs.FileMode) error {
+		return &fs.PathError{Op: "chmod", Path: f.Name(), Err: fs.ErrPermission}
+	}
+	defer func() { chmod = (*os.File).Chmod }()
 	a, _ := testAgent(t)
 	c := startStream(t, a).call
 	dir := t.TempDir()
@@ -96,6 +98,60 @@ func (f *fakeVsock) Accept() (io.ReadWriteCloser, uint32, error) {
 		return c.ReadWriteCloser, c.cid, nil
 	case <-f.done:
 		return nil, 0, errors.New("closed")
+	}
+}
+
+// Any user of the host can open a vsock connection. Ones that never send the
+// token must not use up the connections for good.
+func TestVsockClosesConnectionsThatSayNothing(t *testing.T) {
+	vsockAuthWithin = 300 * time.Millisecond
+	defer func() { vsockAuthWithin = 10 * time.Second }()
+	a, _ := testAgent(t)
+	f := &fakeVsock{Platform: hostPlatform, conns: make(chan fakeConn), done: make(chan struct{})}
+	a.platform = f
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() { a.serveVsock(ctx, 8765); close(stopped) }()
+	defer func() { cancel(); <-stopped }()
+	connect := func() net.Conn {
+		host, guest := net.Pipe()
+		f.conns <- fakeConn{guest, vsockHostCID}
+		t.Cleanup(func() { host.Close() })
+		return host
+	}
+	closedWithin := func(c net.Conn, d time.Duration) bool {
+		c.SetReadDeadline(time.Now().Add(d))
+		_, err := c.Read(make([]byte, 1))
+		return errors.Is(err, io.EOF)
+	}
+
+	silent := make([]net.Conn, maxVsockConns)
+	for i := range silent {
+		silent[i] = connect()
+	}
+	if !closedWithin(connect(), 200*time.Millisecond) {
+		t.Fatal("one connection over the limit was not refused")
+	}
+	for i, c := range silent {
+		if !closedWithin(c, 3*time.Second) {
+			t.Fatalf("silent connection %d stayed open", i)
+		}
+	}
+	// A bad token does not count either.
+	wrong := connect()
+	if st, _ := newStreamHost(t, wrong).call("health", "", "not-the-token", nil); st != 401 {
+		t.Fatal(st)
+	}
+	if !closedWithin(wrong, 3*time.Second) {
+		t.Fatal("a connection with a bad token stayed open")
+	}
+	// The real host is let in again, and stays connected past the deadline.
+	h := newStreamHost(t, connect())
+	for range 2 {
+		if st, b := h.call("health", "", testToken, nil); st != 200 {
+			t.Fatalf("%d %s", st, b)
+		}
+		time.Sleep(2 * vsockAuthWithin)
 	}
 }
 

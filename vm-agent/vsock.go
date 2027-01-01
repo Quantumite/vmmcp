@@ -13,16 +13,26 @@ const (
 	maxVsockConns = 32 // each connection runs one request at a time
 )
 
+// vsockAuthWithin is how long a connection may stay open without a request
+// that has the right token. Any user of the host can connect, and each
+// connection takes one of maxVsockConns.
+var vsockAuthWithin = 10 * time.Second
+
 // serveVsock serves the stream encoding to the host over vsock, reopening the
 // listener when it fails.
 func (a *Agent) serveVsock(ctx context.Context, port uint32) {
+	// Connections outlive the listener that accepted them, so a failed Accept
+	// does not keep new connections out until every old one has closed.
+	var conns sync.WaitGroup
+	defer conns.Wait()
+	slots := make(chan struct{}, maxVsockConns)
 	last := ""
 	for ctx.Err() == nil {
 		ln, err := a.platform.ListenVsock(port)
 		if err == nil {
 			last = ""
 			a.log.Info("listening on vsock", "port", port)
-			err = a.acceptVsock(ctx, ln)
+			err = a.acceptVsock(ctx, ln, &conns, slots)
 		}
 		if ctx.Err() == nil && last != err.Error() { // log a lasting problem once
 			last = err.Error()
@@ -35,12 +45,9 @@ func (a *Agent) serveVsock(ctx context.Context, port uint32) {
 	}
 }
 
-func (a *Agent) acceptVsock(ctx context.Context, ln VsockListener) error {
-	var wg sync.WaitGroup
-	defer wg.Wait()
+func (a *Agent) acceptVsock(ctx context.Context, ln VsockListener, conns *sync.WaitGroup, slots chan struct{}) error {
 	defer ln.Close()
 	defer context.AfterFunc(ctx, func() { ln.Close() })()
-	slots := make(chan struct{}, maxVsockConns)
 	for {
 		conn, cid, err := ln.Accept()
 		if err != nil {
@@ -60,11 +67,11 @@ func (a *Agent) acceptVsock(ctx context.Context, ln VsockListener) error {
 			conn.Close()
 			continue
 		}
-		wg.Add(1)
+		conns.Add(1)
 		go func(conn io.ReadWriteCloser) {
-			defer wg.Done()
+			defer conns.Done()
 			defer func() { <-slots }()
-			_ = a.serveStream(ctx, fmt.Sprintf("vsock:%d", cid), conn) // ends when the host hangs up
+			_ = a.serveStreamWithin(ctx, fmt.Sprintf("vsock:%d", cid), conn, vsockAuthWithin) // ends when the host hangs up
 		}(conn)
 	}
 }

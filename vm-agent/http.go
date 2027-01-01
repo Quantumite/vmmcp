@@ -32,6 +32,12 @@ func (a *Agent) httpHandler() http.Handler {
 		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if !ok || !a.authorized(token) {
 			op = "unauthorized"
+			// The server reads what is left of a request body before it answers and
+			// again before it closes, with no time limit. A caller with no token
+			// could announce a body, never send it, and hold the connection for as
+			// long as it liked. So: answer at once, and give the rest two seconds.
+			w.Header().Set("Connection", "close")
+			_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(2 * time.Second)) // oneshot has no connection
 			reply(nil, errf(401, "bad token"))
 			return
 		}

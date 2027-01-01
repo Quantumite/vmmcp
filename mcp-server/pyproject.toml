@@ -36,10 +36,16 @@ Releases = "https://github.com/Quantumite/vmmcp/releases"
 [dependency-groups]
 # uv installs these by default: uv run pytest, uv run ruff check, uv run ty check.
 dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.17.8", "ty>=1.5.0"]
+# What release.yml runs on the built package before it is attested. uv.lock holds the exact versions
+# and their hashes: run it with `uv run --locked --only-group release`, never with uvx.
+release = ["twine>=6"]
 
 [project.scripts]
 vmmcp = "vmmcp.server:main"
 
+# release.yml builds with `--build-constraints build-constraints.txt --require-hashes`, which pins
+# the version and the hash of everything named here. To move to a newer setuptools:
+#   echo 'setuptools>=77' | uv pip compile - --generate-hashes --universal --no-header -o build-constraints.txt
 [build-system]
 requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"

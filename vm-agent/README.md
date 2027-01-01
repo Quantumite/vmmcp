@@ -198,6 +198,7 @@ Limits to know about:
 | Windows Server 2025 guest under Hyper-V, by the MCP server's clients | `install.ps1` (install and upgrade), the service, `cmd.exe` and PowerShell, 1 MiB round trips over HTTPS, a COM port and `oneshot` through PowerShell Direct | pass |
 | Ubuntu 24.04 guest under Hyper-V | `install.sh`, commands and 1 MiB round trips over HTTPS and a COM port (`/dev/ttyS1`) | pass |
 | Ubuntu 24.04 guest under VirtualBox 7.2 | `install.sh`, commands and 1 MiB round trips over HTTPS, a COM port and `oneshot` through guest control | pass |
+| Windows Server 2025 guest under VirtualBox 7.2 | `install.ps1`, `cmd.exe` and PowerShell, 1 MiB round trips over HTTPS, a COM port and `oneshot` through guest control | pass |
 | VMware, Proxmox | nothing | **not tested** |
 
 (*) The vsock host side was the user-space program `vhost-device-vsock`, because the build machine has

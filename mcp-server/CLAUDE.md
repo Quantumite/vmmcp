@@ -47,33 +47,32 @@ For the last one, first run `tests/e2e/build_guest.sh DIR` and `tests/e2e/build_
 minutes without KVM, so run it only after changing `frames.py` or the agent's stream code.
 
 On Windows the unit tests run a smaller set, plus a named pipe test that runs only there. They pass on
-Windows 11 with Python 3.14 (21 passed, 9 skipped). CI runs them on Linux and Windows for every push and
+Windows 11 with Python 3.14 (21 passed, 10 skipped). CI runs them on Linux and Windows for every push and
 pull request (`../.github/workflows/ci.yml`), along with the hooks, ty, the agent's tests and linters,
 the real-agent tier and the Hyper-V scripts.
 
-## Next: VMware Workstation on Windows, and Windows guests on VirtualBox
+## Next: VMware Workstation on Windows
 
 Hyper-V is tested with real Linux and Windows guests: `../docs/hyperv.md` has the setup, results and what
 is still open, and `tests/e2e/hyperv/` the two MCP clients used. Hyper-V's lessons apply to the others:
 MCP clients may start the server with a short environment, and a Windows guest's COM port needs the
 agent's large input buffer.
 
-VirtualBox is tested with a real Linux guest: `../docs/virtualbox.md`, and `tests/e2e/virtualbox/`. Its
-COM port pauses for seconds, which is why the stream limits are long, and 7.2 needed changes to the copy
-and `rm` arguments of `guestcontrol`. A Windows guest on VirtualBox is not tried yet.
+VirtualBox is tested with real Linux and Windows guests: `../docs/virtualbox.md`, and
+`tests/e2e/virtualbox/`. Its COM port pauses for seconds, which is why the stream limits are long; 7.2
+needed changes to the copy and `rm` arguments of `guestcontrol`; and Windows Server ignores the ACPI
+power button at the logon screen, so `shutdown` goes through Guest Additions first.
 
 Code for VMware exists in `providers.py` and `channels.py`, written from documentation and tested only
-against imitations. For VMware, and for a Windows guest on VirtualBox, in this order:
+against imitations. For VMware, in this order:
 
 1. `network` channel with a guest that has the agent. This should need no changes.
-2. `start_on_open` and `on_close`: does `is_running` read the real output correctly?
+2. `start_on_open` and `on_close`: does `is_running` read the real output correctly? Does a Windows
+   guest at the logon screen obey a soft stop? On VirtualBox it did not.
 3. `pipe` channel on a virtual COM port.
-   - VirtualBox: `VBoxManage modifyvm NAME --uart2 0x2F8 3 --uart-mode2 server \\.\pipe\NAME`.
    - VMware: a serial port in the .vmx with `fileType = "pipe"` and `pipe.endPoint = "server"`.
-4. `guest_tools` channel. Most likely to need fixing:
-   - VirtualBox, Windows guest: `C:\Windows\Temp` paths through `copyto`, and `vm-agent.exe oneshot`
-     started by `guestcontrol run`. On Linux both work.
-   - VMware: `vmrun` paths with spaces, and the guest password on the command line (known weakness).
+4. `guest_tools` channel. Most likely to need fixing: `vmrun` paths with spaces, and the guest password
+   on the command line (known weakness).
 5. Then copy `tests/e2e` for that platform. `test_guest.py` only depends on the config file, so a new
    fixture that boots a guest and writes `vms.toml` reuses most of it.
 

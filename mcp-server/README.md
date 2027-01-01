@@ -105,7 +105,7 @@ With `channel.type = "network"` or `"pipe"` on Proxmox, this also needs the `[vm
 |---|---|---|
 | KVM/QEMU | Network, serial, virtio-serial, guest tools, shared folder, vsock, compiled programs, start and stop, power cut, agent crash, ARM64 guest | |
 | Hyper-V | Network, COM-port pipe and start and stop with Linux and Windows guests; PowerShell Direct with Windows | |
-| VirtualBox | Network, COM-port pipe, guest control and start and stop with a Linux guest | |
+| VirtualBox | Network, COM-port pipe, guest control and start and stop with a Linux and a Windows guest | |
 | Proxmox, VMware | | Guest tools, start and stop |
 
 The KVM guests ran under QEMU's emulation, without KVM acceleration. On Windows 11 the unit tests

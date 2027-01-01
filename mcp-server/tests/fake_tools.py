@@ -63,7 +63,10 @@ def vbox(a):
     elif a[0] == "startvm":
         STATE.touch()
     elif a[0] == "controlvm":
-        assert a[2] == "acpipowerbutton"
+        assert a[2] in ("shutdown", "acpipowerbutton"), a
+        if a[2] == "shutdown" and os.environ.get("FAKE_NO_ADDITIONS"):
+            print("VBoxManage: error: Could not open guest session: VERR_NOT_FOUND", file=sys.stderr)
+            return 1
         STATE.unlink()
     else:
         verb, a = a[2], a[3:]

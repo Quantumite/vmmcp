@@ -258,6 +258,15 @@ async def test_power(env, vm):
 
 
 @posix
+async def test_vbox_shutdown_without_guest_additions(env, monkeypatch):
+    monkeypatch.setenv("FAKE_NO_ADDITIONS", "1")
+    async with Client(build(config.load(env / "vms.toml"))) as c:
+        assert (await ok(c, "open_vm", vm="vbox"))["started_vm"]
+        assert (await ok(c, "close_vm", vm="vbox"))["shutdown_requested"] and not (env / "running").exists()
+    assert (env / "log").read_text().splitlines()[-2:] == ["controlvm", "controlvm"]  # shutdown, then the button
+
+
+@posix
 async def test_waits_for_a_booting_vm(env):
     cfg = config.load(env / "vms.toml")
     tries = []

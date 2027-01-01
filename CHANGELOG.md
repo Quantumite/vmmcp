@@ -18,6 +18,9 @@ config file.
 - VirtualBox: `guest_tools` failed at the first call on VirtualBox 7.2, which refuses
   `copyfrom --target-directory` into an existing folder and its own `rm --force`.
 - VirtualBox: uploads over a COM port larger than about 256 KiB failed; see Changed.
+- VirtualBox: `on_close = "shutdown"` left a Windows guest running, because Windows Server ignores
+  the ACPI power button at the logon screen. The server now shuts down through Guest Additions
+  (`controlvm shutdown`), and presses the power button only if that fails.
 - Hyper-V: `start_on_open`, `on_close` and PowerShell Direct failed with "Value cannot be null" when an
   MCP client started the server without `COMPUTERNAME` in its environment. The server now adds it.
 - Windows agent: uploads over a COM port lost bytes, because the serial driver's default input buffer

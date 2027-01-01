@@ -3,6 +3,8 @@
 usage: python lifecycle.py CONFIG VM VIRTUALBOX-NAME
 
 CONFIG must give VM start_on_open = true and on_close = "shutdown", and may set [server] vboxmanage.
+A Windows guest needs Guest Additions for the shutdown: it ignores the ACPI power button at the
+logon screen.
 The VM is left running at the end, headless. See docs/virtualbox.md.
 """
 
@@ -41,8 +43,12 @@ def wait_for(wanted: str, limit: float) -> float:
 
 
 async def main():
-    vbox("controlvm", ref, "acpipowerbutton")  # a clean shutdown, as on_close does
-    wait_for("poweroff", 300)
+    if state() != "poweroff":
+        try:
+            vbox("controlvm", ref, "shutdown")  # through Guest Additions, as on_close does
+        except subprocess.CalledProcessError:
+            vbox("controlvm", ref, "acpipowerbutton")
+        wait_for("poweroff", 300)
     async with (
         stdio_client(StdioServerParameters(command=str(VMMCP), args=["--config", config])) as (r, w),
         ClientSession(r, w) as s,

@@ -97,7 +97,12 @@ class VirtualBox:
         await self._vbox("startvm", self.vm.ref, "--type", "headless")
 
     async def shutdown(self) -> None:
-        await self._vbox("controlvm", self.vm.ref, "acpipowerbutton")
+        # Through Guest Additions first: Windows Server ignores the ACPI power button while nobody is
+        # signed in. Without Additions, `controlvm shutdown` fails at once and the button is pressed.
+        try:
+            await self._vbox("controlvm", self.vm.ref, "shutdown")
+        except VmError:
+            await self._vbox("controlvm", self.vm.ref, "acpipowerbutton")
 
 
 class ProxmoxVE:

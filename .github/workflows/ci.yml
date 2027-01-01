@@ -94,6 +94,15 @@ jobs:
       - name: Build every release binary
         if: runner.os == 'Linux'
         run: ./build.sh
+      # Both PowerShells: the installer creates its folder through a different call in each.
+      - name: Installer's folder checks, Windows PowerShell 5.1
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: ./install_test.ps1
+      - name: Installer's folder checks, PowerShell 7
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./install_test.ps1
 
   # golangci-lint checks Linux and Windows code separately, since each has its own files.
   agent-lint:

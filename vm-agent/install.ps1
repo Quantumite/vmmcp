@@ -89,10 +89,40 @@ if (-not $src) { throw "vm-agent-windows-$arch.exe is not beside this script." }
 New-Item $dir -ItemType Directory -Force | Out-Null
 Copy-Item $src $exe -Force
 
-# Lock the folder before the token is written into it. S-1-5-18 is SYSTEM and S-1-5-32-544
+# The folder is locked before the token is written into it. S-1-5-18 is SYSTEM and S-1-5-32-544
 # Administrators, in every language. The service gets its own access once it exists.
-New-Item $etc -ItemType Directory -Force | Out-Null
+#
+# Any user may make a folder in %ProgramData%. One made before this install stays its maker's: the owner
+# can give themselves access again whatever the access list says, and then read the token or change
+# the config. So the folder is made with its access list already set, and anything found there that
+# an administrator did not make stops the install.
+$owners = 'S-1-5-18', 'S-1-5-32-544', [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+
+function New-LockedFolder([string]$Path) {
+  $sd = New-Object Security.AccessControl.DirectorySecurity
+  $sd.SetSecurityDescriptorSddlForm('D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)')
+  if ($PSVersionTable.PSEdition -eq 'Core') { [void][IO.FileSystemAclExtensions]::CreateDirectory($sd, $Path) }
+  else { [void][IO.Directory]::CreateDirectory($Path, $sd) }
+}
+
+function Assert-Owner([string]$Path, [string[]]$Allowed) {
+  $item = Get-Item -LiteralPath $Path -Force
+  if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+    throw "$Path is a link to another place. Look at where it leads, remove it, and run this again."
+  }
+  $owner = (Get-Acl -LiteralPath $Path).GetOwner([Security.Principal.SecurityIdentifier])
+  if ($owner.Value -notin $Allowed) {
+    $who = try { $owner.Translate([Security.Principal.NTAccount]).Value } catch { $owner.Value }
+    throw "$Path belongs to $who, not to an administrator. Look at what is in it, remove it, and run this again."
+  }
+}
+
+if (-not (Test-Path -LiteralPath $etc)) { New-LockedFolder $etc }
+Assert-Owner $etc $owners # also when it was made just now: someone may have got in first
 Invoke-Checked icacls.exe @($etc, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', '/q')
+# Nobody else can add to the folder now. What an earlier install left is an administrator's, or
+# LocalService's (S-1-5-19) where the service wrote it.
+Get-ChildItem -LiteralPath $etc -Force | ForEach-Object { Assert-Owner $_.FullName ($owners + 'S-1-5-19') }
 
 if (Test-Path $cfg) {
   Write-Host "Keeping the existing $cfg; the channel options were ignored."

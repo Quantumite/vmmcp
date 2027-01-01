@@ -11,7 +11,36 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 )
+
+// A host that gave up on a request never fetches its answer, which the agent
+// may still write later. staleAfter is far longer than any request takes, and
+// than a large request takes to arrive in parts.
+const staleAfter = 24 * time.Hour
+
+// sweepOneshot deletes what earlier requests left in dir: see
+// protocol/PROTOCOL.md, "One-shot command".
+func sweepOneshot(dir string, now time.Time) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return // cleaning up is never the reason a request fails
+	}
+	for _, e := range entries {
+		n := e.Name()
+		ours := strings.HasPrefix(n, ".vm-agent-") && strings.HasSuffix(n, ".tmp")
+		if rest, ok := strings.CutPrefix(n, "vmmcp-"); ok {
+			ours = strings.HasSuffix(rest, ".req") || strings.HasSuffix(rest, ".resp") || strings.Contains(rest, ".req.p")
+		}
+		if !ours || !e.Type().IsRegular() { // not a link, and nothing inside a folder
+			continue
+		}
+		if info, err := e.Info(); err == nil && now.Sub(info.ModTime()) > staleAfter {
+			_ = os.Remove(filepath.Join(dir, n))
+		}
+	}
+}
 
 // oneshot answers one HTTP request from a file, for hosts that reach the VM
 // through the platform's guest tools. The token is still required. A nil error
@@ -27,6 +56,10 @@ func oneshot(cfgPath, in, out string, rmIn, b64 bool) error {
 		}
 	}
 	defer remove() // also when the config or the request is bad
+	sweepOneshot(filepath.Dir(in), time.Now())
+	if filepath.Dir(out) != filepath.Dir(in) {
+		sweepOneshot(filepath.Dir(out), time.Now())
+	}
 	cfg, err := loadConfig(cfgPath)
 	if err != nil {
 		return err

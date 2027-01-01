@@ -125,19 +125,24 @@ type streamConn struct {
 
 	authed   chan struct{} // closed by the first request with the right token
 	authOnce sync.Once
+	onAuth   func() bool
 }
 
 // serveStream handles requests until the port fails or closes, and closes it.
 func (a *Agent) serveStream(ctx context.Context, name string, port io.ReadWriteCloser) error {
-	return a.serveStreamWithin(ctx, name, port, 0)
+	return a.serveStreamWithin(ctx, name, port, 0, nil)
 }
 
 // serveStreamWithin is serveStream for a channel that anyone on the other side
 // can open, such as a vsock connection: unless authWithin is 0, the port is
 // closed if no request with the right token has arrived by then.
-func (a *Agent) serveStreamWithin(ctx context.Context, name string, port io.ReadWriteCloser, authWithin time.Duration) error {
+//
+// onAuth, if not nil, is called once, when the first request with the right
+// token arrives and before it runs. If it returns false the request is dropped:
+// the port was closed meanwhile.
+func (a *Agent) serveStreamWithin(ctx context.Context, name string, port io.ReadWriteCloser, authWithin time.Duration, onAuth func() bool) error {
 	ctx, cancel := context.WithCancel(ctx)
-	c := &streamConn{a: a, name: name, port: port, authed: make(chan struct{})}
+	c := &streamConn{a: a, name: name, port: port, authed: make(chan struct{}), onAuth: onAuth}
 	defer c.wg.Wait()
 	defer c.drop()
 	defer port.Close() // first: it releases a write that holds the lock drop needs
@@ -269,7 +274,16 @@ func (c *streamConn) handle(ctx context.Context, f *frame) {
 			c.refuse(h.ID)
 			return
 		}
-		c.authOnce.Do(func() { close(c.authed) })
+		welcome := true
+		c.authOnce.Do(func() {
+			close(c.authed)
+			if c.onAuth != nil {
+				welcome = c.onAuth()
+			}
+		})
+		if !welcome {
+			return
+		}
 		c.drop()
 		pr, pw := io.Pipe()
 		r = &streamReq{id: h.ID, body: pw, acks: make(chan int, 1)}

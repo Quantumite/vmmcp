@@ -248,6 +248,11 @@ C:\vmmcp\venv\Scripts\python.exe mcp-server\tests\e2e\hyperv\lifecycle.py C:\vmm
 
 Hyper-V's `lifecycle.py` takes the VM's name in Hyper-V Manager as well.
 
+After the security fixes that follow 0.2.0, `smoke.py` (9 of 9) and
+[`security.py`](README.md#the-test-clients) passed on `hv-windows-tools` with the server elevated: a
+3 MiB answer was refused at a 1 MiB `max_file_bytes` before PowerShell Direct copied it, and the entry
+worked afterwards. The Linux guest and the serial entries were not run again.
+
 ## What was found
 
 Fixed:

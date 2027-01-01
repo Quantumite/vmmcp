@@ -36,6 +36,8 @@ jobs:
   agent:
     needs: check
     runs-on: ubuntu-latest
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -53,6 +55,7 @@ jobs:
         working-directory: vm-agent
         run: VERSION=${GITHUB_REF_NAME#v} ./build.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
         with:
           name: agent
           path: vm-agent/dist/
@@ -61,6 +64,8 @@ jobs:
   python:
     needs: check
     runs-on: ubuntu-latest
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -72,13 +77,16 @@ jobs:
       - name: Build the package
         run: uv build --out-dir pydist --build-constraints mcp-server/build-constraints.txt --require-hashes mcp-server
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
         with:
           name: python
           path: pydist/
           if-no-files-found: error
 
   # twine and what it needs are many packages. They read the finished package here, in a job of
-  # their own, so none of them can change the files that get signed.
+  # their own. A job can replace an artifact of its run under the same name, so the jobs below take
+  # the artifacts by the ids that the build jobs got: a replaced one has another id, and the old id
+  # is gone, which stops the release.
   python-check:
     needs: python
     runs-on: ubuntu-latest
@@ -92,7 +100,7 @@ jobs:
           enable-cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: python
+          artifact-ids: ${{ needs.python.outputs.artifact-id }}
           path: pydist
       - name: Check the package
         run: uv run --project mcp-server --locked --isolated --only-group release twine check --strict pydist/*
@@ -109,11 +117,11 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: agent
+          artifact-ids: ${{ needs.agent.outputs.artifact-id }}
           path: agent
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: python
+          artifact-ids: ${{ needs.python.outputs.artifact-id }}
           path: python
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
@@ -123,7 +131,7 @@ jobs:
           subject-path: python/*
 
   release:
-    needs: attest
+    needs: [agent, python, attest]
     runs-on: ubuntu-latest
     permissions:
       contents: write # to create the release
@@ -133,6 +141,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          artifact-ids: ${{ needs.agent.outputs.artifact-id }},${{ needs.python.outputs.artifact-id }}
           path: out
           merge-multiple: true
       - name: Collect the release files

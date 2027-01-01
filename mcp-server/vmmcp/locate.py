@@ -8,6 +8,7 @@ or ProgramFiles, so on Windows the folders come from the registry and the system
 from __future__ import annotations
 
 import functools
+import ntpath
 import os
 import shutil
 import sys
@@ -149,7 +150,7 @@ def _windows_folders(name: str) -> Iterator[str]:
         yield _registry(r"SOFTWARE\Oracle\VirtualBox", "InstallDir")
         yield from (rf"{base}\Oracle\VirtualBox" for base in files)
     elif name == "powershell":
-        yield str(Path(_system_folder()) / "WindowsPowerShell" / "v1.0")
+        yield ntpath.join(_system_folder(), "WindowsPowerShell", "v1.0")
 
 
 def _program_files() -> list[str]:
@@ -177,9 +178,12 @@ def _registry(key: str, value: str) -> str:
     return ""
 
 
+# Windows paths are built as strings with ntpath, not Path: a test may set os.name = "nt" on Linux.
+
+
 def windows_folder() -> str:
     """C:\\Windows, without trusting the environment."""
-    return str(Path(_system_folder()).parent)
+    return ntpath.dirname(_system_folder())
 
 
 def _system_folder() -> str:
@@ -190,4 +194,4 @@ def _system_folder() -> str:
         buffer = ctypes.create_unicode_buffer(260)
         if ctypes.windll.kernel32.GetSystemDirectoryW(buffer, len(buffer)):
             return buffer.value
-    return os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
+    return ntpath.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")

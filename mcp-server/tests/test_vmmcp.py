@@ -379,9 +379,11 @@ def test_hyperv_rights_and_minimal_environment(monkeypatch):
     assert str(providers.hyperv_error(VmError("other"))) == "other"
     # MCP clients may start the server without COMPUTERNAME, and every Hyper-V cmdlet then fails.
     monkeypatch.delenv("COMPUTERNAME", raising=False)
+    monkeypatch.delenv("SystemRoot", raising=False)
     monkeypatch.setattr(procs.os, "name", "nt")
     env = procs.environment({"VMMCP_VM": "x"})
     assert env["COMPUTERNAME"] and env["VMMCP_VM"] == "x"
+    assert env["SystemRoot"].lower().endswith("windows")  # also dropped by some clients
 
 
 def test_version_option():

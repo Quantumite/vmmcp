@@ -25,7 +25,7 @@ import (
 
 // version is what health and "vm-agent version" report. A release build sets it from the tag:
 // -ldflags "-X main.version=..." (see build.sh).
-var version = "0.2.0"
+var version = "0.2.1"
 
 const (
 	maxJSONBody  = 4 << 20

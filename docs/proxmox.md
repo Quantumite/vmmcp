@@ -216,7 +216,7 @@ C:\vmmcp\venv\Scripts\python.exe mcp-server\tests\e2e\proxmox\over_ssh.py root@1
 
 ### Security checks
 
-Run after the security fixes that follow 0.2.0, with the agents built from the same commit. On the
+Run with the security fixes of 0.2.1, with the agents built from the same commit. On the
 host, then on the node, then as SYSTEM in the Windows guest:
 
 ```powershell

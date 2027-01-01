@@ -64,11 +64,12 @@ to write it out as base64.
   `qemu+ssh://me@host/system`. A virtio-serial port is much faster than an emulated serial port. Some
   distributions switch off the guest agent's exec and file calls, which guest tools need.
 - A guest tools request is a file in the guest for a moment, and it holds the token. On Linux guests
-  it goes into a folder that the server makes for the guest login alone (mode 700): `/run/vmmcp`
+  it goes into a folder that the server makes for the guest login alone (mode 700): `/root/.vmmcp`
   through the QEMU guest agent (KVM, Proxmox), which makes every file readable by all users, and
-  `.vmmcp` in the login's home folder (`/home/NAME`, or `/root`) on **VMware and VirtualBox**. Where
-  that folder cannot be made, the request fails and says to set `guest_temp_dir`: name a folder that
-  only the guest login can read. The answer comes back as a file too, and the copy is stopped if it
+  `.vmmcp` in the login's home folder (`/home/NAME`, or `/root`) on **VMware and VirtualBox**. It is
+  on the disk, not in `/run`, because a large answer passes through it. Where that folder cannot be
+  made, the request fails and says to set `guest_temp_dir`: name a folder that only the guest login
+  can read. The answer comes back as a file too, and the copy is stopped if it
   grows past `max_file_bytes`.
 - **Hyper-V** guest tools (PowerShell Direct) reach Windows guests only, and need a Hyper-V
   administrator. For Linux guests use a pipe or the network. A COM-port pipe needs the server to run

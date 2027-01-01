@@ -22,6 +22,9 @@ from .procs import redact
 from .providers import VmProvider, provider_for
 
 RECONNECT = 5
+# The least that an answer which is not a file may be: a command's result is two streams of the agent's
+# max_output_bytes (1 MiB each unless its config says otherwise), up to six times as long in JSON.
+RESULT_BYTES = 16 * 1024 * 1024
 
 
 class Session:
@@ -63,9 +66,13 @@ class Session:
         return r
 
     async def _read(self, method: str, path: str, timeout: float, kw: dict) -> httpx.Response:
-        """One request and its whole answer, which may not be larger than the largest file allowed.
-        The agent is in the guest: it must not decide how much of this machine's memory an answer takes."""
+        """One request and its whole answer, which has a largest size: the agent is in the guest, and
+        must not decide how much of this machine's memory an answer takes. A file may be as large as
+        the config allows. Every other answer is small, but a command's result is not tiny, and it
+        must not be lost to a low file limit after the command has run."""
         limit = self.cfg.max_file_bytes
+        if (method, path) != ("GET", "/files"):
+            limit = max(limit, RESULT_BYTES)
         # identity: the agent never compresses, and a compressed answer could unpack to any size.
         headers = {"Authorization": f"Bearer {self.vm.token}", "Accept-Encoding": "identity"}
         request = self.client.stream(
@@ -77,14 +84,13 @@ class Session:
                 raise VmError(f"the agent on {self.vm.name} compressed its answer, which the protocol does not allow")
             if declared.isdigit() and int(declared) > limit:
                 raise AnswerTooLarge(limit)
-            parts, total = [], 0
+            body = bytearray()  # not a list of parts: an agent could send them a byte at a time
             async for chunk in r.aiter_bytes():
-                parts.append(chunk)
-                total += len(chunk)
-                if total > limit:
+                body += chunk
+                if len(body) > limit:
                     raise AnswerTooLarge(limit)
         keep = {k: r.headers[k] for k in ("X-Content-SHA256",) if k in r.headers}
-        return httpx.Response(r.status_code, headers=keep, content=b"".join(parts))
+        return httpx.Response(r.status_code, headers=keep, content=bytes(body))
 
     @staticmethod
     def _json(r: httpx.Response) -> dict:

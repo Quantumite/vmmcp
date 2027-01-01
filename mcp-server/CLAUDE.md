@@ -70,7 +70,8 @@ power button at the logon screen, so `shutdown` goes through Guest Additions fir
 on in the VM's process after `VBoxManage` is killed: close the guest session (`_end_copy`).
 
 On a Windows host, a folder listing (`os.scandir`) says 0 bytes for a file that a tool still has open:
-ask for the file itself (`_folder_size`).
+ask for the file itself (`_folder_size`). And asyncio does not see a program end while one of its
+pipes is full and unread: empty the pipes after a kill (`procs._end`).
 
 VMware Workstation is tested with real Linux and Windows guests: `../docs/vmware.md`, and
 `tests/e2e/vmware/`. Nothing needed changing; `vmrun stop soft` goes through VMware Tools, so Windows

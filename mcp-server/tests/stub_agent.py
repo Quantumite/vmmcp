@@ -127,10 +127,12 @@ class Http(BaseHTTPRequestHandler):
 
 class Stream(socketserver.BaseRequestHandler):
     """Serves frames. Set noise to send rubbish and an echo of the request first, like a bad serial line.
-    Set endless to answer every get with frames that never end, as a hostile guest could."""
+    Set endless to answer every get with frames that never end, as a hostile guest could; with empty
+    as well, those frames carry nothing, so no size limit is ever reached."""
 
     noise = False
     endless = False
+    empty = False
 
     def _next(self):
         while not (frame := self.dec.next()):
@@ -162,8 +164,9 @@ class Stream(socketserver.BaseRequestHandler):
             parts.append(body)
         if self.endless and first["op"] == "get":
             for seq in range(1 << 30):
-                send(frames.encode({"v": 1, "id": rid, "status": 200, "seq": seq, "more": True}, b"x" * frames.MAX_BODY))
-                SENT["stream"] += frames.MAX_BODY
+                piece = b"" if self.empty else b"x" * frames.MAX_BODY
+                send(frames.encode({"v": 1, "id": rid, "status": 200, "seq": seq, "more": True}, piece))
+                SENT["stream"] += len(piece) or 1
                 while self._next()[0].get("ack") != seq:  # EOFError once the host has hung up
                     pass
         status, data, _ = operate(first["op"], first["token"], first.get("path"), b"".join(parts), first.get("executable", False))

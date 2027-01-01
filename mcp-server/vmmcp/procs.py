@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 import platform
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from . import locate
 from .errors import VmError
@@ -17,9 +17,12 @@ def redact(text: str, secrets: Sequence[str]) -> str:
     return text
 
 
-async def run(argv: list[str], *, timeout: float, secrets: Sequence[str] = (), env: dict[str, str] | None = None) -> str:
-    """Run a program to completion and return its stdout. Raises VmError on any failure."""
-    return (await _run(argv, None, timeout, secrets, env))[0]
+async def run(
+    argv: list[str], *, timeout: float, secrets: Sequence[str] = (), env: dict[str, str] | None = None, started: Callable[[int], object] | None = None
+) -> str:
+    """Run a program to completion and return its stdout. Raises VmError on any failure.
+    started is called with the process id once the program runs."""
+    return (await _run(argv, None, timeout, secrets, env, started))[0]
 
 
 async def run_with_input(argv: list[str], text: str, *, timeout: float, secrets: Sequence[str] = ()) -> tuple[str, str]:
@@ -43,7 +46,69 @@ def environment(extra: dict[str, str] | None = None) -> dict[str, str]:
     return {**env, **(extra or {})}
 
 
-async def _run(argv, stdin: bytes | None, timeout: float, secrets, env) -> tuple[str, str]:
+# Far more than any tool prints. Some relay what a program in the guest prints, and the guest is not
+# trusted: without a limit it could fill this machine's memory.
+MAX_OUTPUT = 64 * 1024 * 1024
+
+
+async def _communicate(proc: asyncio.subprocess.Process, stdin: bytes | None, tool: str) -> tuple[bytes, bytes]:
+    """Like proc.communicate, but stops a program that prints more than MAX_OUTPUT."""
+    over = False
+
+    async def feed() -> None:
+        if stdin is None or proc.stdin is None:
+            return
+        try:
+            proc.stdin.write(stdin)
+            await proc.stdin.drain()
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # it ended without reading everything; its exit code says why
+        finally:
+            proc.stdin.close()
+
+    async def read(stream: asyncio.StreamReader | None) -> bytes:
+        nonlocal over
+        data = bytearray()
+        while stream is not None and (chunk := await stream.read(65536)):
+            if over:
+                continue  # only emptying the pipe: one that nobody reads is never seen to close
+            data += chunk
+            if len(data) > MAX_OUTPUT:
+                over = True
+                _kill(proc)
+        return bytes(data)
+
+    _, out, err = await asyncio.gather(feed(), read(proc.stdout), read(proc.stderr))
+    await proc.wait()
+    if over:
+        raise VmError(f"{tool} printed more than {MAX_OUTPUT >> 20} MiB and was stopped")
+    return out, err
+
+
+def _kill(proc: asyncio.subprocess.Process) -> None:
+    try:
+        proc.kill()
+    except ProcessLookupError:
+        pass  # it has just ended by itself
+
+
+async def _end(proc: asyncio.subprocess.Process) -> None:
+    """Kill a program that was cut short, and wait until it is gone."""
+
+    async def empty(stream: asyncio.StreamReader | None) -> None:
+        while stream is not None and await stream.read(65536):
+            pass
+
+    _kill(proc)
+    try:
+        # Its pipes are read to their end: while one is full and unread, asyncio does not see the
+        # program end. Not for ever: a child of the program may hold a pipe open.
+        await asyncio.wait_for(asyncio.gather(empty(proc.stdout), empty(proc.stderr), proc.wait()), 10)
+    except TimeoutError:
+        pass
+
+
+async def _run(argv, stdin: bytes | None, timeout: float, secrets, env, started=None) -> tuple[str, str]:
     tool = os.path.basename(argv[0])
     try:
         proc = await asyncio.create_subprocess_exec(
@@ -55,14 +120,15 @@ async def _run(argv, stdin: bytes | None, timeout: float, secrets, env) -> tuple
         )
     except OSError as e:
         raise VmError(f"cannot run {tool}: {e.strerror}. Is it installed on the machine running this server?") from None
+    if started:
+        started(proc.pid)
     try:
-        out, err = await asyncio.wait_for(proc.communicate(stdin), timeout)
+        out, err = await asyncio.wait_for(_communicate(proc, stdin, tool), timeout)
     except TimeoutError:
         raise VmError(f"{tool} did not finish within {timeout:.0f}s") from None
     finally:
         if proc.returncode is None:
-            proc.kill()
-            await proc.wait()
+            await _end(proc)
     stdout = out.decode("utf-8", "replace")
     if proc.returncode:
         # vmrun reports errors on stdout, the others on stderr.

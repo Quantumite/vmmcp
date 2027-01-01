@@ -227,19 +227,21 @@ class StreamTransport(httpx.AsyncBaseTransport):
                 if header["ack"] != seq:
                     raise httpx.ReadError("the transfer lost its place")
         header, data = answer or await self._receive(rid, wait)
-        status, parts, seq = header.get("status"), [data], 0
-        limit, total = request.extensions.get(MAX_ANSWER), len(data)
+        status, body, seq = header.get("status"), bytearray(data), 0
+        limit = request.extensions.get(MAX_ANSWER)
         while header.get("more"):
+            if not data:  # a frame that is not the last is full: empty ones could go on for ever
+                await self.aclose()
+                raise httpx.ReadError("the agent sent an empty frame in the middle of an answer")
             await self._send({"v": 1, "id": rid, "ack": seq})
             header, data = await self._receive(rid, ACK_TIMEOUT)
             seq += 1
             if header.get("seq") != seq:
                 raise httpx.ReadError("the transfer lost its place")
-            parts.append(data)
-            total += len(data)
-            if limit is not None and total > limit:
+            body += data
+            if limit is not None and len(body) > limit:
                 await self.aclose()  # the agent gives up when no ack comes, or at the next request
                 raise AnswerTooLarge(limit)
         if not isinstance(status, int) or not 200 <= status <= 599:
             raise httpx.ReadError("the agent sent a bad status")
-        return httpx.Response(status, content=b"".join(parts))
+        return httpx.Response(status, content=bytes(body))

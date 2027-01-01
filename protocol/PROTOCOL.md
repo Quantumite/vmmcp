@@ -141,9 +141,13 @@ Ack frame header, with an empty body:
    that have `op`, because a serial port left in terminal mode echoes its own requests.
 6. **Resync.** Skip bytes until the magic. On an oversized length, bad CRC or bad JSON, step past
    that magic and search again in the bytes already read. If a frame is incomplete and no byte arrives
-   for 2 seconds, treat it as bad in the same way.
-7. **Ack timeout** is 10 seconds; then drop the transfer. Nothing is resent, because an exec must
+   for 15 seconds, treat it as bad in the same way.
+7. **Ack timeout** is 30 seconds; then drop the transfer. Nothing is resent, because an exec must
    not run twice.
+
+   Both limits are long because a virtual serial port can pause. VirtualBox 7.2 on a Windows host with
+   Hyper-V delivered everything it was sent to a Linux guest, but in bursts, with silences of up to
+   7.5 seconds in the middle of a frame. Waiting longer costs nothing until bytes really are lost.
 8. The host waits `timeout_s` + 15 seconds for an exec response.
 9. A closed channel (pipe client gone) is normal. The agent goes back to waiting for a request.
 

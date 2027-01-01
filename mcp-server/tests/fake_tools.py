@@ -70,13 +70,14 @@ def vbox(a):
         assert a[0] == "--username" and a[2] == "--passwordfile"
         assert Path(a[3]).read_text() == "guest-pw" and not Path(a[3]).stat().st_mode & 0o077
         a = a[4:]
-        if verb in ("copyto", "copyfrom"):
-            assert a[0] == "--target-directory" and Path(a[1]).is_dir()
-            shutil.copy(a[2], a[1])
+        if verb in ("copyto", "copyfrom"):  # SOURCE DESTINATION, both files, as VirtualBox 7.2 needs
+            assert len(a) == 2 and not Path(a[1]).is_dir()
+            shutil.copy(a[0], a[1])
         elif verb == "run":
             return subprocess.run(a[a.index("--") + 1 :]).returncode
         elif verb == "rm":
-            Path(a[1]).unlink(missing_ok=True)
+            assert a[0] != "--force"  # VirtualBox 7.2 refuses it
+            Path(a[0]).unlink(missing_ok=True)
         else:
             raise AssertionError(verb)
     return 0

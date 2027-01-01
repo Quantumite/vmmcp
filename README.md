@@ -102,7 +102,7 @@ tell me what fails."*
 | Proxmox VE | Experimental: tested against an imitation of its API |
 | Hyper-V | **Tested** with a Linux and a Windows guest, over every channel: [setup and results](docs/hyperv.md) |
 | VMware Workstation and Fusion | Experimental: tested against an imitation of `vmrun` |
-| VirtualBox | Experimental: tested against an imitation of `VBoxManage` |
+| VirtualBox | **Tested** with a Linux guest, over every channel: [setup and results](docs/virtualbox.md). Windows guests not yet |
 
 The agent runs on Linux (x86-64, ARM64, 32-bit ARM, x86, RISC-V) and Windows (x86-64, ARM64). Its
 installer and service have run on Windows Server 2025 under Hyper-V; Windows on ARM64 has not been tried.

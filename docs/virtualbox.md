@@ -1,0 +1,176 @@
+# vmmcp on VirtualBox
+
+How vmmcp was set up and tested on VirtualBox, with a Linux guest. Every step below was run on
+2026-12-31. Paths such as `C:\vmmcp` and `D:\vms` are examples: use your own.
+
+| | Tested with |
+|---|---|
+| Host | Windows 11 Pro with Hyper-V turned on, VirtualBox 7.2.10, Python 3.14 |
+| Linux guest | Ubuntu 24.04 cloud image, BIOS, SATA disk, two virtio network cards |
+| vmmcp | this repository after 0.1.0, with the fixes listed under [What was found](#what-was-found) |
+
+With Hyper-V on, VirtualBox cannot use VT-x itself and runs guests through the Windows Hypervisor
+Platform instead (its log says "Attempting fall back to NEM"). Guests are slower that way, and the serial
+port shows it most.
+
+## Results
+
+| | Linux guest |
+|---|---|
+| `network` channel (HTTPS, host-only network) | pass |
+| `pipe` channel (COM2 as a named pipe) | pass, with the stream fix; no elevation needed |
+| `guest_tools` (`VBoxManage guestcontrol`) | pass, with the server fix |
+| `start_on_open`, `on_close` | pass |
+
+Each pass is the whole tool set: `open_vm`, `run_command` (exit code, stdout, stderr), `run_code`,
+`put_file` and `pull_file` of 1 MiB with the hash checked in the guest, a 3-second timeout, `close_vm`.
+
+| Speed, 1 MiB | put | pull |
+|---|---|---|
+| network | under 0.2 s | under 0.2 s |
+| COM2 | 55 to 64 s | 37 to 40 s |
+| guest control | 1 s | 1 s |
+
+With `start_on_open`, `open_vm` found the VM off, started it headless and reached the agent in 90 s;
+`close_vm` shut it down in 3 s. Give a slow host a larger `ready_timeout_s` than the default 120.
+
+## 1. The guest
+
+**The disk.** Convert the [Ubuntu cloud image](https://cloud-images.ubuntu.com/noble/current/) and make
+room in it:
+
+```powershell
+qemu-img convert -O vdi noble-server-cloudimg-amd64.img D:\vms\vmmcp-vbox-linux\vmmcp-vbox-linux.vdi
+VBoxManage modifymedium disk D:\vms\vmmcp-vbox-linux\vmmcp-vbox-linux.vdi --resize 16384
+```
+
+**First boot.** The same NoCloud seed as in [the Hyper-V setup](hyperv.md#2-linux-guest), with its own
+`instance-id` and this `network-config`. The guest gets NAT for the internet on its first card and a
+fixed address on VirtualBox's host-only network (`192.168.56.1` on the host) on its second, matched by
+MAC address:
+
+```yaml
+version: 2
+ethernets:
+  nat:
+    match:
+      macaddress: "08:00:27:aa:00:01"
+    set-name: eth0
+    dhcp4: true
+  hostonly:
+    match:
+      macaddress: "08:00:27:aa:00:02"
+    set-name: eth1
+    addresses: [192.168.56.10/24]
+```
+
+**The VM.** COM2 is a named pipe that VirtualBox creates; COM1 logs the console to a file, because the
+cloud image shows only the kernel on the screen and everything after it on `ttyS0`:
+
+```powershell
+$n = 'vmmcp-vbox-linux'
+VBoxManage createvm --name $n --ostype Ubuntu_64 --basefolder D:\vms --register
+VBoxManage modifyvm $n --memory 2048 --cpus 2 --boot1 disk --audio-enabled off --graphicscontroller vmsvga `
+  --nic1 nat --nictype1 virtio --macaddress1 080027AA0001 `
+  --nic2 hostonly --hostonlyadapter2 'VirtualBox Host-Only Ethernet Adapter' --nictype2 virtio --macaddress2 080027AA0002 `
+  --uart1 0x3F8 4 --uart-mode1 file D:\vms\$n\console.log `
+  --uart2 0x2F8 3 --uart-mode2 server "\\.\pipe\$n"
+VBoxManage storagectl $n --name SATA --add sata --portcount 2
+VBoxManage storageattach $n --storagectl SATA --port 0 --device 0 --type hdd --medium D:\vms\$n\$n.vdi
+VBoxManage storageattach $n --storagectl SATA --port 1 --device 0 --type dvddrive --medium D:\vms\$n\seed.iso
+VBoxManage startvm $n --type headless
+```
+
+The first boot hung after 6 seconds and stayed so for 8 minutes; after a power off, every later boot
+reached a login prompt in about 25 seconds.
+
+**The agent.** As on Hyper-V, over SSH, with both channels, then copy the token and certificate back:
+
+```sh
+ssh vmmcp@192.168.56.10 'sudo sh install.sh --listen 192.168.56.10:8765 --serial /dev/ttyS1'
+```
+
+**Guest Additions, for `guest_tools`.** Ubuntu's kernel already has the `vboxguest` module, so only the
+userland (`VBoxService`) is needed, and the Additions' own kernel modules need not build. The installer
+on VirtualBox's `VBoxGuestAdditions.iso` stops if `bzip2` is missing, as it is in the cloud image:
+install it, or put a stand-in for `bzip2 -d -c FILE` first on the installer's `PATH`. Then make a guest
+account for guest control, in group `vm-agent` so that `vm-agent oneshot` can read the token, and give
+it a password. VirtualBox needs one; keep it in a file beside the token.
+
+## 2. The server
+
+```toml
+[server]
+vboxmanage = 'C:\Program Files\Oracle\VirtualBox\VBoxManage.exe'   # not on PATH by default
+
+[vms.vb-linux]
+platform = "virtualbox"
+guest_os = "linux"
+ref = "vmmcp-vbox-linux"                # the name in VirtualBox Manager
+token_file = 'C:\vmmcp\vbox-linux\token'
+[vms.vb-linux.channel]
+type = "network"
+url = "https://192.168.56.10:8765"
+ca_file = 'C:\vmmcp\vbox-linux\cert.pem'
+
+[vms.vb-linux-serial]                   # the same guest over COM2
+platform = "virtualbox"
+guest_os = "linux"
+ref = "vmmcp-vbox-linux"
+token_file = 'C:\vmmcp\vbox-linux\token'
+[vms.vb-linux-serial.channel]
+type = "pipe"
+endpoint = '\\.\pipe\vmmcp-vbox-linux'
+
+[vms.vb-linux-tools]                    # the same guest through guest control
+platform = "virtualbox"
+guest_os = "linux"
+ref = "vmmcp-vbox-linux"
+token_file = 'C:\vmmcp\vbox-linux\token'
+[vms.vb-linux-tools.channel]
+type = "guest_tools"
+username = "vmmcp-tools"
+password_file = 'C:\vmmcp\vbox-linux\tools-password'
+```
+
+For `start_on_open` and `on_close`, a fourth entry like the first adds `start_on_open = true` and
+`on_close = "shutdown"`.
+
+## 3. Testing
+
+`smoke.py` from `mcp-server/tests/e2e/hyperv/` works for any platform. `lifecycle.py` in
+`mcp-server/tests/e2e/virtualbox/` powers the VM off through ACPI, checks that `open_vm` starts it and
+`close_vm` stops it, and starts it again at the end, headless:
+
+```powershell
+C:\vmmcp\venv\Scripts\python.exe mcp-server\tests\e2e\hyperv\smoke.py C:\vmmcp\vms.toml vb-linux vb-linux-serial vb-linux-tools
+C:\vmmcp\venv\Scripts\python.exe mcp-server\tests\e2e\virtualbox\lifecycle.py C:\vmmcp\vms.toml vb-linux-life vmmcp-vbox-linux
+```
+
+## What was found
+
+Fixed:
+
+- **Uploads over COM2 failed past about 256 KiB.** VirtualBox delivered every byte to the guest (2 MiB
+  sent raw through the pipe arrived with the same hash) but in bursts, with silences of up to 7.5
+  seconds in the middle of a frame. The agent took 2 seconds of silence for a lost byte and dropped the
+  frame, and the host's 10-second wait for the ack ran out. Both limits are now longer: 15 seconds of
+  silence inside a frame, and 30 seconds for an ack (`protocol/PROTOCOL.md`, stream rules 6 and 7).
+  Downloads never paused.
+- **`guest_tools` failed at the first call.** `guestcontrol copyfrom --target-directory FOLDER` refuses
+  a folder that exists ("already exists and is a directory"), and `guestcontrol rm --force` is refused
+  as "Invalid option -f" although the help lists it, which left every answer file in the guest. Copies
+  now name the destination file, and `rm` goes without `--force`.
+
+Answered:
+
+- `guestcontrol run` without `--exe` passes the arguments as given, and exits with 32 plus the
+  program's exit code.
+- A COM-port pipe that VirtualBox creates can be opened without elevation, unlike Hyper-V's.
+- The agent reports the hypervisor as `KVMKVMKVM`: VirtualBox's default paravirtualization for Linux
+  guests presents itself as KVM.
+
+Still open:
+
+- A Windows guest on VirtualBox has not been tried.
+- VirtualBox on a host without Hyper-V, where it uses VT-x itself, has not been tried.

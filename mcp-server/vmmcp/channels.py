@@ -181,8 +181,11 @@ class VMwareTools(_CopyRunDelete):
 class VirtualBoxTools(_CopyRunDelete):
     """VBoxManage guestcontrol with Guest Additions.
 
-    Host and guest file names match, so --target-directory is always a folder: how it treats a
-    file name differs between VirtualBox versions. For the same reason --exe is not used.
+    Copies name the destination file in full. VirtualBox 7.2 refuses `copyfrom --target-directory`
+    into a folder that exists ("already exists and is a directory"). --exe is not used: the first
+    argument after -- is the program. `run` exits with 32 plus the program's exit code, which for
+    vm-agent oneshot is 0 whenever it wrote its answer. `rm --force` fails as "Invalid option -f",
+    so a file that is already gone is an error, which delete's caller ignores.
     """
 
     async def _vbox(self, work: Path, timeout: float, verb: str, *args: str) -> None:
@@ -194,20 +197,17 @@ class VirtualBoxTools(_CopyRunDelete):
         argv += ["--username", self.vm.channel.username, "--passwordfile", str(pw), *args]
         await procs.run(argv, timeout=timeout, secrets=self.vm.secrets)
 
-    def _folder(self) -> str:
-        return _guest_path(self.vm, "")
-
     async def copy_in(self, work, name):
-        await self._vbox(work, 300, "copyto", "--target-directory", self._folder(), str(work / name))
+        await self._vbox(work, 300, "copyto", str(work / name), _guest_path(self.vm, name))
 
     async def copy_out(self, work, name):
-        await self._vbox(work, 300, "copyfrom", "--target-directory", str(work), _guest_path(self.vm, name))
+        await self._vbox(work, 300, "copyfrom", _guest_path(self.vm, name), str(work / name))
 
     async def run(self, work, argv, timeout):
         await self._vbox(work, timeout + 30, "run", "--timeout", str(int((timeout + 15) * 1000)), "--", *argv)
 
     async def delete(self, work, name):
-        await self._vbox(work, 60, "rm", "--force", _guest_path(self.vm, name))
+        await self._vbox(work, 60, "rm", _guest_path(self.vm, name))  # 7.2 rejects its own --force
 
 
 class ProxmoxTools:

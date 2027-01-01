@@ -22,8 +22,8 @@ const (
 )
 
 var (
-	partialTimeout = 2 * time.Second  // rule 6
-	ackTimeout     = 10 * time.Second // rule 7
+	partialTimeout = 15 * time.Second // rule 6
+	ackTimeout     = 30 * time.Second // rule 7
 	uploadIdle     = 30 * time.Second // give up on a put whose host went silent
 )
 

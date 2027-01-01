@@ -144,9 +144,9 @@ func wtsSessions() ([]wtsSession, error) {
 	if err := windows.WTSEnumerateSessions(0, 0, 1, &p, &n); err != nil {
 		return nil, errf(500, "cannot list sessions: %v", err)
 	}
-	defer windows.WTSFreeMemory(uintptr(unsafe.Pointer(p))) //nolint:gosec // frees what WTSEnumerateSessions allocated
+	defer windows.WTSFreeMemory(uintptr(unsafe.Pointer(p)))
 	var out []wtsSession
-	for _, s := range unsafe.Slice(p, n) { //nolint:gosec // the n entries WTSEnumerateSessions returned
+	for _, s := range unsafe.Slice(p, n) {
 		const wtsUserName, wtsDomainName = 5, 7
 		user := wtsString(s.SessionID, wtsUserName)
 		if s.SessionID == 0 || user == "" {
@@ -167,7 +167,7 @@ func wtsSessions() ([]wtsSession, error) {
 func wtsString(session uint32, class uintptr) string {
 	var p *uint16
 	var n uint32
-	if r, _, _ := wtsQuerySessionInformationW.Call(0, uintptr(session), class, uintptr(unsafe.Pointer(&p)), //nolint:gosec // out parameters of the call
+	if r, _, _ := wtsQuerySessionInformationW.Call(0, uintptr(session), class, uintptr(unsafe.Pointer(&p)),
 		uintptr(unsafe.Pointer(&n))); r == 0 || p == nil {
 		return ""
 	}

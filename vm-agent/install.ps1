@@ -70,32 +70,11 @@ function Register-HelperTask([string]$ServiceSid) {
   $task.SetSecurityDescriptor($sd, 0) # updating a task keeps its old descriptor otherwise
 }
 
-$svc = Get-Service $name -ErrorAction SilentlyContinue
-if ($svc -and $svc.Status -ne 'Stopped') { Stop-Service $name -Force }
-
-if ($Uninstall) {
-  if (Test-HelperTask) { $taskRoot.DeleteTask($helperTask, 0) }
-  if ($svc) { Invoke-Checked sc.exe @('delete', $name) }
-  Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue | Remove-NetFirewallRule
-  if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
-  Write-Host "Removed the program and its service. The config and token are still in $etc."
-  return
-}
-
-$arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'amd64' }
-$src = "vm-agent-windows-$arch.exe", "dist\vm-agent-windows-$arch.exe", 'vm-agent.exe' |
-  ForEach-Object { Join-Path $PSScriptRoot $_ } | Where-Object { Test-Path $_ } | Select-Object -First 1
-if (-not $src) { throw "vm-agent-windows-$arch.exe is not beside this script." }
-New-Item $dir -ItemType Directory -Force | Out-Null
-Copy-Item $src $exe -Force
-
-# The folder is locked before the token is written into it. S-1-5-18 is SYSTEM and S-1-5-32-544
-# Administrators, in every language. The service gets its own access once it exists.
-#
 # Any user may make a folder in %ProgramData%. One made before this install stays its maker's: the owner
 # can give themselves access again whatever the access list says, and then read the token or change
 # the config. So the folder is made with its access list already set, and anything found there that
-# an administrator did not make stops the install.
+# an administrator did not make stops the install. S-1-5-18 is SYSTEM and S-1-5-32-544 Administrators,
+# in every language.
 $owners = 'S-1-5-18', 'S-1-5-32-544', [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 
 function New-LockedFolder([string]$Path) {
@@ -117,12 +96,42 @@ function Assert-Owner([string]$Path, [string[]]$Allowed) {
   }
 }
 
-if (-not (Test-Path -LiteralPath $etc)) { New-LockedFolder $etc }
-Assert-Owner $etc $owners # also when it was made just now: someone may have got in first
-Invoke-Checked icacls.exe @($etc, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', '/q')
-# Nobody else can add to the folder now. What an earlier install left is an administrator's, or
+# The config folder and what is in it. What an earlier install left is an administrator's, or
 # LocalService's (S-1-5-19) where the service wrote it.
-Get-ChildItem -LiteralPath $etc -Force | ForEach-Object { Assert-Owner $_.FullName ($owners + 'S-1-5-19') }
+function Assert-ConfigFolder {
+  Assert-Owner $etc $owners
+  Get-ChildItem -LiteralPath $etc -Force | ForEach-Object { Assert-Owner $_.FullName ($owners + 'S-1-5-19') }
+}
+
+# Before anything is stopped or replaced.
+if (-not $Uninstall -and (Test-Path -LiteralPath $etc)) { Assert-ConfigFolder }
+
+$svc = Get-Service $name -ErrorAction SilentlyContinue
+if ($svc -and $svc.Status -ne 'Stopped') { Stop-Service $name -Force }
+
+if ($Uninstall) {
+  if (Test-HelperTask) { $taskRoot.DeleteTask($helperTask, 0) }
+  if ($svc) { Invoke-Checked sc.exe @('delete', $name) }
+  Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+  if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
+  Write-Host "Removed the program and its service. The config and token are still in $etc."
+  return
+}
+
+$arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'amd64' }
+$src = "vm-agent-windows-$arch.exe", "dist\vm-agent-windows-$arch.exe", 'vm-agent.exe' |
+  ForEach-Object { Join-Path $PSScriptRoot $_ } | Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $src) { throw "vm-agent-windows-$arch.exe is not beside this script." }
+New-Item $dir -ItemType Directory -Force | Out-Null
+Copy-Item $src $exe -Force
+
+# The folder is locked before the token is written into it. The service gets its own access once it
+# exists. The check runs again, also on a folder made just now: someone may have got in first, and
+# after the lock nobody else can add to it.
+if (-not (Test-Path -LiteralPath $etc)) { New-LockedFolder $etc }
+Assert-Owner $etc $owners
+Invoke-Checked icacls.exe @($etc, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', '/q')
+Assert-ConfigFolder
 
 if (Test-Path $cfg) {
   Write-Host "Keeping the existing $cfg; the channel options were ignored."

@@ -73,5 +73,10 @@ tested only against imitations. For each platform, in this order:
 5. Then copy `tests/e2e` for that platform. `test_guest.py` only depends on the config file, so a new
    fixture that boots a guest and writes `vms.toml` reuses most of it.
 
-Hyper-V sockets are not written. They belong beside `vsock:` in `frames.connect`: Python 3.12 has
-`socket.AF_HYPERV` on Windows. The agent needs the matching listener.
+## Later: Hyper-V follow-ups (one future ticket)
+
+- Hyper-V sockets are not written. They belong beside `vsock:` in `frames.connect`: Python 3.12 has
+  `socket.AF_HYPERV` on Windows. The agent needs the matching listener, on Linux (`hv_sock`) and
+  Windows.
+- Whether Hyper-V Administrators membership, without elevation, is enough to open a COM-port pipe.
+  Today the server must be elevated, and the error says so. Needs a host account in that group.

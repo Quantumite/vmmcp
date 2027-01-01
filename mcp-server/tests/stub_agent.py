@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -194,6 +195,9 @@ def serve(server):
 
 
 def oneshot(args):
+    if hang := os.environ.get("STUB_HANG"):  # an agent that does not get as far as reading its request
+        time.sleep(float(hang))
+        return
     req, resp = Path(args[args.index("-in") + 1]), Path(args[args.index("-out") + 1])
     raw = req.read_bytes()
     if "-rm-in" in args:

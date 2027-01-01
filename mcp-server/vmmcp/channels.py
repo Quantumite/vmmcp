@@ -162,8 +162,9 @@ async def _copy_out(copy, work: Path, limit: int | None) -> None:
     finally:
         if not task.done():
             task.cancel()  # procs.run kills the tool
-            await asyncio.wait([task])
-            if not task.cancelled():
+            with procs.cleanup(120):  # a tool's own cleanup is in that task: VirtualBox closes a session
+                await asyncio.wait([task])
+            if task.done() and not task.cancelled():
                 task.exception()  # fetch it, or asyncio reports it as lost
 
 
@@ -196,11 +197,19 @@ class HyperVTools:
 
     base64 = False
     # A fixed script: every value arrives through the environment, so nothing needs quoting.
-    SCRIPT = """
+    SESSION = """
 $ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'
 $pw = ConvertTo-SecureString $env:VMMCP_PASS -AsPlainText -Force
 $cred = New-Object System.Management.Automation.PSCredential($env:VMMCP_USER, $pw)
 $s = New-PSSession -VMName $env:VMMCP_VM -Credential $cred
+"""
+    DELETE = """
+    Invoke-Command -Session $s -ArgumentList $env:VMMCP_GREQ, $env:VMMCP_GRESP -ScriptBlock {
+      Remove-Item -LiteralPath $args -Force -ErrorAction SilentlyContinue }
+"""
+    SCRIPT = (
+        SESSION
+        + """
 try {
   try {
     Copy-Item -ToSession $s -LiteralPath $env:VMMCP_HREQ -Destination $env:VMMCP_GREQ
@@ -210,12 +219,14 @@ try {
     $size = Invoke-Command -Session $s -ArgumentList $env:VMMCP_GRESP -ScriptBlock { (Get-Item -LiteralPath $args[0]).Length }
     if ($env:VMMCP_LIMIT -and $size -gt [int64]$env:VMMCP_LIMIT) { throw 'VMMCP-ANSWER-TOO-LARGE' }
     Copy-Item -FromSession $s -LiteralPath $env:VMMCP_GRESP -Destination $env:VMMCP_HRESP
-  } finally {
-    Invoke-Command -Session $s -ArgumentList $env:VMMCP_GREQ, $env:VMMCP_GRESP -ScriptBlock {
-      Remove-Item -LiteralPath $args -Force -ErrorAction SilentlyContinue }
-  }
+  } finally {"""
+        + DELETE
+        + """  }
 } finally { Remove-PSSession $s }
 """
+    )
+    # For a script that was killed before its own cleanup: after a timeout, or a cancelled call.
+    CLEANUP = SESSION + "try {" + DELETE + "} finally { Remove-PSSession $s }\n"
 
     def __init__(self, cfg: Config, vm: Vm):
         self.cfg, self.vm = cfg, vm
@@ -228,17 +239,27 @@ try {
             "VMMCP_GREQ": _guest_path(self.vm, req), "VMMCP_GRESP": _guest_path(self.vm, resp),
             "VMMCP_AGENT": _oneshot(self.vm, req, resp)[0], "VMMCP_LIMIT": "" if limit is None else str(limit),
         }  # fmt: skip
-        argv = [locate.tool(self.cfg, "powershell"), "-NoProfile", "-NonInteractive", "-Command", self.SCRIPT]
+        argv = [locate.tool(self.cfg, "powershell"), "-NoProfile", "-NonInteractive", "-Command"]
+        finished = False  # the script ran to its end, and with it its own cleanup in the guest
         try:
             # The script asks the guest for the size first, so a large answer is refused and deleted
             # without being copied. _copy_out is for a guest that lies about it.
-            await _copy_out(procs.run(argv, timeout=timeout + 60, secrets=self.vm.secrets, env=env), work, limit)
+            await _copy_out(procs.run([*argv, self.SCRIPT], timeout=timeout + 60, secrets=self.vm.secrets, env=env), work, limit)
+            finished = True
         except AnswerTooLarge:
             raise
         except VmError as e:
+            finished = isinstance(e, procs.Exited)
             if limit is not None and "VMMCP-ANSWER-TOO-LARGE" in str(e):
                 raise AnswerTooLarge(limit) from None
             raise hyperv_error(e) from None
+        finally:
+            if not finished:  # killed: for its size, after a timeout, or because the call was cancelled
+                with procs.cleanup(90):
+                    try:
+                        await procs.run([*argv, self.CLEANUP], timeout=60, secrets=self.vm.secrets, env=env)
+                    except VmError:
+                        pass  # the first error matters more
         return _read_answer(work / resp, limit)
 
 
@@ -264,11 +285,12 @@ class _CopyRunDelete:
             await _copy_out(self.copy_out(work, resp), work, limit)
             return _read_answer(work / resp, limit)
         finally:
-            for name in [resp] if started else [req, resp]:
-                try:
-                    await self.delete(work, name)
-                except VmError:
-                    pass  # usually it never existed; the original error matters more
+            with procs.cleanup(150):
+                for name in [resp] if started else [req, resp]:
+                    try:
+                        await self.delete(work, name)
+                    except VmError:
+                        pass  # usually it never existed; the original error matters more
 
 
 class VMwareTools(_CopyRunDelete):
@@ -319,8 +341,9 @@ class VirtualBoxTools(_CopyRunDelete):
         pids: list[int] = []
         try:
             await self._vbox(work, 300, "copyfrom", _guest_path(self.vm, name), str(work / name), started=pids.append)
-        except BaseException:  # stopped for its size, timed out or failed
-            await self._end_copy(pids, work / name)
+        except BaseException:  # stopped for its size, timed out, cancelled or failed
+            with procs.cleanup(60):
+                await self._end_copy(pids, work / name)
             raise
 
     async def _end_copy(self, pids: list[int], partial: Path) -> None:
@@ -399,10 +422,11 @@ class ProxmoxTools:
                 raise AnswerTooLarge(limit)
             return got.encode()
         finally:
-            try:
-                await self._shell(f"del /q {g_req}* {g_resp}*" if windows else f"rm -f {g_req}* {g_resp}*")
-            except VmError:
-                pass
+            with procs.cleanup(90):
+                try:
+                    await self._shell(f"del /q {g_req}* {g_resp}*" if windows else f"rm -f {g_req}* {g_resp}*")
+                except VmError:
+                    pass
 
 
 class KvmTools:
@@ -429,10 +453,11 @@ class KvmTools:
         finally:
             windows = self.vm.guest_os == "windows"
             argv = ["cmd.exe", "/d", "/c", "del", "/q", g_req, g_resp] if windows else ["/bin/rm", "-f", g_req, g_resp]
-            try:
-                await self.virsh.guest_exec(argv, 30)
-            except VmError:
-                pass
+            with procs.cleanup(60):
+                try:
+                    await self.virsh.guest_exec(argv, 30)
+                except VmError:
+                    pass
 
 
 GUEST_TOOLS = {"hyperv": HyperVTools, "vmware": VMwareTools, "virtualbox": VirtualBoxTools, "proxmox": ProxmoxTools, "kvm": KvmTools}

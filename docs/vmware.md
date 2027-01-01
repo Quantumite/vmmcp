@@ -213,7 +213,7 @@ C:\vmmcp\venv\Scripts\python.exe mcp-server\tests\e2e\vmware\lifecycle.py C:\vmm
 - A wrong guest password gives "Invalid user name or password for the guest OS", with the password
   kept out of the error.
 - A COM-port pipe that VMware creates can be opened without elevation, unlike Hyper-V's.
-- After the security fixes that follow 0.2.0, on the Linux guest: `guest_tools` passed again with
+- With the security fixes of 0.2.1, on the Linux guest: `guest_tools` passed again with
   requests in `/home/NAME/.vmmcp`, which `vmrun runProgramInGuest` made with `/bin/mkdir -p -m 700`
   (mode 700, the login's, nothing in `/tmp`). [`security.py`](README.md#the-test-clients) passed: a
   256 MiB answer at a 1 MiB limit was refused, `vmrun` was stopped when 1.3 MB had arrived, and no

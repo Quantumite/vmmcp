@@ -1,6 +1,6 @@
 name: Release
 
-# Pushing a tag such as v0.2.0 builds the agent for every platform its installers know and the Python
+# Pushing a tag such as v0.2.1 builds the agent for every platform its installers know and the Python
 # package, attests where each file was built, and puts them all on a draft GitHub release. Read the
 # draft, then publish it from the Releases page: publish.yml then sends the Python package to PyPI.
 #

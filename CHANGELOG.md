@@ -7,6 +7,13 @@ config file.
 
 ## [Unreleased]
 
+## [0.2.1] - 2027-01-01
+
+Security fixes in the server, the agent and the Windows installer, and Proxmox VE is now tested with
+real Linux and Windows guests. **Upgrade the server and every agent, and run `install.ps1` again on
+Windows guests**: several fixes are in the agent alone. A 0.2.0 server works with 0.2.1 agents and the
+other way round, so they need not change at the same moment.
+
 ### Added
 
 - [docs/proxmox.md](docs/proxmox.md): setting up Proxmox VE with a Linux and a Windows guest, with the
@@ -21,10 +28,11 @@ config file.
 
 - Server: a command's result is no longer refused because `max_file_bytes` is set low. That limit is
   for files; other answers may be 16 MiB at least.
+- Agent: an unknown operation is 400 over HTTP too, as over a serial port or vsock (it was 404, which
+  means a missing file or handle), and a `close` body over 4 MiB is 413 over a stream too (it was a
+  confusing 400). `protocol/PROTOCOL.md` now says so.
 
 ### Security
-
-Upgrade the agents as well as the server for these, and run `install.ps1` again on Windows guests.
 
 - Server: a guest tools request, which holds the token, was a file that every user of a Linux guest
   could read while it existed, on KVM and Proxmox: the QEMU guest agent makes files with mode 0666.
@@ -70,12 +78,6 @@ Upgrade the agents as well as the server for these, and run `install.ps1` again 
   release jobs take the built files by the ids that the build jobs got, so a later job cannot put
   other files in their place under the same name. A tag is released only if CI passed for its
   commit as the head of `main`: the release's own jobs test less than CI does.
-
-### Fixed
-
-- Agent: an unknown operation is 400 over HTTP too, as over a serial port or vsock (it was 404, which
-  means a missing file or handle), and a `close` body over 4 MiB is 413 over a stream too (it was a
-  confusing 400). `protocol/PROTOCOL.md` now says so.
 
 ## [0.2.0] - 2027-01-01
 
@@ -150,6 +152,7 @@ The first release.
 - Releases with ready-made agent binaries, checksums and build provenance attestations, and the server
   on PyPI.
 
-[Unreleased]: https://github.com/Quantumite/vmmcp/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/Quantumite/vmmcp/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/Quantumite/vmmcp/releases/tag/v0.2.1
 [0.2.0]: https://github.com/Quantumite/vmmcp/releases/tag/v0.2.0
 [0.1.0]: https://github.com/Quantumite/vmmcp/releases/tag/v0.1.0

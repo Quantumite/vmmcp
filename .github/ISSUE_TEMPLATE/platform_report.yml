@@ -12,7 +12,7 @@ body:
     id: version
     attributes:
       label: Version
-      placeholder: "server 0.2.0, agent 0.2.0"
+      placeholder: "server 0.2.1, agent 0.2.1"
     validations:
       required: true
 

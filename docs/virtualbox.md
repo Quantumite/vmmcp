@@ -211,8 +211,8 @@ Fixed:
   seconds and Linux in 7. Without Additions that command fails at once ("Could not open guest session"),
   and the power button is pressed as before.
 
-- **A copy from the guest went on after `VBoxManage` was killed** (found with the security fixes that
-  follow 0.2.0). The server stops a copy whose file grows past `max_file_bytes`, but the VM's own
+- **A copy from the guest went on after `VBoxManage` was killed** (found with the security fixes of
+  0.2.1). The server stops a copy whose file grows past `max_file_bytes`, but the VM's own
   process writes that file: all 900 MiB of a test answer arrived, the guest session stayed open, and
   the file could not be deleted meanwhile. The server now also closes the session (`guestcontrol NAME
   closesession --session-name "*- copyfrom"`, which needs no guest login). With that,

@@ -17,6 +17,11 @@ config file.
   [docs/desktop-helper.md](docs/desktop-helper.md). The smoke test client is now
   `mcp-server/tests/e2e/smoke.py`.
 
+### Fixed
+
+- Server: a command's result is no longer refused because `max_file_bytes` is set low. That limit is
+  for files; other answers may be 16 MiB at least.
+
 ### Security
 
 Upgrade the agents as well as the server for these, and run `install.ps1` again on Windows guests.
@@ -24,7 +29,7 @@ Upgrade the agents as well as the server for these, and run `install.ps1` again 
 - Server: a guest tools request, which holds the token, was a file that every user of a Linux guest
   could read while it existed, on KVM and Proxmox: the QEMU guest agent makes files with mode 0666.
   On VMware and VirtualBox it was in `/tmp` with whatever mode the login's umask gave. Requests now
-  go into a folder that the server makes for the guest login alone: `/run/vmmcp` through the QEMU
+  go into a folder that the server makes for the guest login alone: `/root/.vmmcp` through the QEMU
   guest agent, and `.vmmcp` in the login's home folder on VMware and VirtualBox. Where that folder
   cannot be made, the request fails and says to set `guest_temp_dir`; it never falls back to `/tmp`.
   A VMware or VirtualBox guest login therefore needs a home folder, or `guest_temp_dir`.
@@ -32,13 +37,21 @@ Upgrade the agents as well as the server for these, and run `install.ps1` again 
   guest could send an answer without end and fill the host's memory, or its disk through guest
   tools: `vmrun` and `VBoxManage` are now stopped while they copy, and PowerShell Direct asks for
   the size first. Stopping `VBoxManage` is not enough, since the VM's own process goes on writing
-  the file, so the server closes that guest session as well.
+  the file, so the server closes that copy's guest session as well. An answer that the agent
+  compressed is refused, since unpacking it had no limit; so is a stream answer made of empty
+  frames, which never reached the limit (`protocol/PROTOCOL.md` now forbids them).
+- Server: what a platform's tool prints is read up to 64 MiB, and the tool is then stopped.
+  `VBoxManage guestcontrol run` passes on what a program in the guest prints, without end if the
+  guest wants. An answer of the QEMU guest agent that is not what the server expects is now an
+  error that says so, and one that arrives in endless small parts is stopped.
 - Agent on Linux: `put` sets the new file's owner and mode on the open file, not by name. Someone who
   may write to the destination folder could swap the temporary file for a link, and an agent that runs
   as root then changed the mode and owner of the file the link led to.
 - Agent on Windows: `install.ps1` makes `%ProgramData%\vm-agent` with its access list already set,
   and stops if the folder, or anything in it, belongs to someone who is not an administrator. Any
-  user could make that folder before the first install and keep the right to read the token.
+  user could make that folder before the first install and keep the right to read the token. Every
+  install also gives the folder to the Administrators group and writes its access list whole, so
+  nothing that was added to the list earlier stays.
 - Agent: a frame with a bad token no longer ends the request in progress on a serial port, pipe or
   vsock. The token is checked first and nothing else changes (`protocol/PROTOCOL.md`, rule 3).
 - Agent: a vsock connection that sends no request with the right token within 10 seconds is closed.
@@ -46,7 +59,9 @@ Upgrade the agents as well as the server for these, and run `install.ps1` again 
 - Agent: a request without the token gets its 401 at once and the connection is closed, also when it
   announced a body and never sent one.
 - Releases: the package check (twine) runs from `uv.lock` in a job of its own, setuptools and uv are
-  pinned, and the job that signs the attestations runs nothing but the signing.
+  pinned, and the job that signs the attestations runs nothing but the signing. The signing and
+  release jobs take the built files by the ids that the build jobs got, so a later job cannot put
+  other files in their place under the same name.
 
 ### Fixed
 

@@ -234,7 +234,7 @@ qm guest exec 102 --timeout 600 -- powershell -NoProfile -ExecutionPolicy Bypass
 | Check | Linux guest | Windows guest |
 |---|---|---|
 | A 3 MiB answer is refused at a 1 MiB `max_file_bytes`, and the entry works afterwards: `network` and `guest_tools` | pass | pass |
-| `guest_tools` requests are in `/run/vmmcp`, mode 700, root's; user `nobody` cannot list it; no request in `/tmp` | pass | does not apply |
+| `guest_tools` requests are in `/root/.vmmcp`, mode 700, root's; user `nobody` cannot list it; nothing of earlier requests is left in it | pass | does not apply |
 | No token, over HTTPS, with a body announced and never sent: 401, and the agent closes the connection after 2 s | pass | pass |
 | A frame with a bad token on the serial port gets 401, and the command that was running finishes with exit code 0 | pass | pass |
 | vsock: a 33rd connection is refused; 32 silent ones are closed after 10 s; a bad token does not keep one; the right token does | pass | not tried |

@@ -103,6 +103,17 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./install_test.ps1
+      # The runner is a machine nobody keeps: install the agent on it for real, then upgrade it,
+      # have it refused and install it afresh, once with each PowerShell.
+      - name: Installer on a real install
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          go build -o vm-agent-windows-amd64.exe .
+          ./install.ps1 -Listen 127.0.0.1:8765
+          ./install_guest_test.ps1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          powershell -NoProfile -ExecutionPolicy Bypass -File ./install_guest_test.ps1
 
   # golangci-lint checks Linux and Windows code separately, since each has its own files.
   agent-lint:

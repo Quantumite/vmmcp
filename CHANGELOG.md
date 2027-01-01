@@ -41,6 +41,8 @@ config file.
   handle; `list_desktop` and `close_program` show and close those programs. It is off unless
   installed, because whoever holds the token can then act as any user who signs in.
 - The agent logs a warning when it drops a damaged or incomplete frame.
+- [docs/vmware.md](docs/vmware.md): setting up VMware Workstation with a Linux guest, and what was
+  tested. It passed over every channel with no changes. VMware moves from experimental to tested.
 - [docs/hyperv.md](docs/hyperv.md): setting up Hyper-V with a Linux and a Windows guest, and what was
   tested. Hyper-V moves from experimental to tested.
 

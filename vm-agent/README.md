@@ -197,7 +197,8 @@ Limits to know about:
 | Windows 11 on x86-64 | `go test ./...`: `cmd.exe`, the job object that kills a process tree, files, HTTPS and `oneshot` | pass |
 | Windows Server 2025 guest under Hyper-V, by the MCP server's clients | `install.ps1` (install and upgrade), the service, `cmd.exe` and PowerShell, 1 MiB round trips over HTTPS, a COM port and `oneshot` through PowerShell Direct | pass |
 | Ubuntu 24.04 guest under Hyper-V | `install.sh`, commands and 1 MiB round trips over HTTPS and a COM port (`/dev/ttyS1`) | pass |
-| VMware, VirtualBox, Proxmox | nothing | **not tested** |
+| Ubuntu 24.04 guest under VirtualBox 7.2 | `install.sh`, commands and 1 MiB round trips over HTTPS, a COM port and `oneshot` through guest control | pass |
+| VMware, Proxmox | nothing | **not tested** |
 
 (*) The vsock host side was the user-space program `vhost-device-vsock`, because the build machine has
 no `/dev/vhost-vsock`. The guest side is the real kernel driver.

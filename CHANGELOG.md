@@ -7,8 +7,17 @@ config file.
 
 ## [Unreleased]
 
+### Changed
+
+- Streams (serial ports, pipes, vsock) wait longer before giving up: 15 seconds of silence inside a
+  frame instead of 2, and 30 seconds for an ack instead of 10. VirtualBox's COM port pauses for
+  seconds at a time. Server and agent must both be this version for large uploads over VirtualBox.
+
 ### Fixed
 
+- VirtualBox: `guest_tools` failed at the first call on VirtualBox 7.2, which refuses
+  `copyfrom --target-directory` into an existing folder and its own `rm --force`.
+- VirtualBox: uploads over a COM port larger than about 256 KiB failed; see Changed.
 - Hyper-V: `start_on_open`, `on_close` and PowerShell Direct failed with "Value cannot be null" when an
   MCP client started the server without `COMPUTERNAME` in its environment. The server now adds it.
 - Windows agent: uploads over a COM port lost bytes, because the serial driver's default input buffer

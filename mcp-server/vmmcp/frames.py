@@ -21,8 +21,8 @@ from .errors import VmError
 MAGIC = b"VMA1"
 MAX_HEADER = 16 * 1024
 MAX_BODY = 64 * 1024
-ACK_TIMEOUT: float = 10
-STALL = 2
+ACK_TIMEOUT: float = 30  # PROTOCOL.md, stream rule 7
+STALL = 15  # rule 6: a virtual serial port can pause for seconds
 RECONNECT = 3
 WRITE = 16 * 1024  # some vsock drivers lose larger writes
 

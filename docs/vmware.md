@@ -124,8 +124,8 @@ ssh vmmcp@192.168.200.10 'sudo sh install.sh --listen 192.168.200.10:8765 --seri
 ```
 
 **VMware Tools, for `guest_tools`.** The cloud image already has `open-vm-tools`, running. Make a
-guest account for `vmrun`, in group `vm-agent` so that `vm-agent oneshot` can read the token, and give
-it a password. `vmrun` takes that password on its command line, where other programs on the host can
+guest account for `vmrun` with a home folder (`useradd -m`), in group `vm-agent` so that `vm-agent
+oneshot` can read the token, and give it a password. Requests go into `.vmmcp` in that home folder. `vmrun` takes that password on its command line, where other programs on the host can
 read it while `vmrun` runs: give this account nothing else, and a password used nowhere else.
 
 ## 2. Windows guest
@@ -213,6 +213,11 @@ C:\vmmcp\venv\Scripts\python.exe mcp-server\tests\e2e\vmware\lifecycle.py C:\vmm
 - A wrong guest password gives "Invalid user name or password for the guest OS", with the password
   kept out of the error.
 - A COM-port pipe that VMware creates can be opened without elevation, unlike Hyper-V's.
+- After the security fixes that follow 0.2.0, on the Linux guest: `guest_tools` passed again with
+  requests in `/home/NAME/.vmmcp`, which `vmrun runProgramInGuest` made with `/bin/mkdir -p -m 700`
+  (mode 700, the login's, nothing in `/tmp`). [`security.py`](README.md#the-test-clients) passed: a
+  256 MiB answer at a 1 MiB limit was refused, `vmrun` was stopped when 1.3 MB had arrived, and no
+  file or process was left on the host. Not run again on the Windows guest.
 - The agent reports the hypervisor as `VMwareVMware`.
 - Uploads over COM2 are the slowest of the three platforms tried, about 11 KiB/s, but passed with the
   stream limits as they are.

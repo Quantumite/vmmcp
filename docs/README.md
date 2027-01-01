@@ -32,6 +32,12 @@ environment vmmcp is installed in, from a checkout of this repository.
 | `mcp-server/tests/e2e/smoke.py CONFIG VM [VM ...]` | The whole tool set on each entry. An entry whose name contains `windows` gets Windows commands. `CONFIG` must set `[server] transfer_dir` |
 | `mcp-server/tests/e2e/PLATFORM/lifecycle.py CONFIG VM ...` | Stops the VM, checks that `open_vm` starts it and `close_vm` stops it, and starts it again at the end. One per platform, because each stops a VM its own way; the first lines of each say what it takes |
 | `mcp-server/tests/e2e/proxmox/over_ssh.py USER@NODE REMOTE-CONFIG VM` | Starts vmmcp on a Proxmox node over SSH, as an MCP client elsewhere would, and runs a few tools |
+| `mcp-server/tests/e2e/security.py CONFIG VM [VM ...]` | The limits that protect the token and the host: an answer over `max_file_bytes` is refused on the entry's channel; a Linux guest tools request is in a folder nobody else can enter; a caller without the token gets 401 and is cut off. Test guests only |
+| `mcp-server/tests/e2e/stream_rules.py ENDPOINT TOKEN_FILE` | No server: sends frames by hand to a serial socket, pipe or vsock port. A frame with a bad token must not end the command that is running; on vsock, silent connections are closed after 10 seconds |
+| `vm-agent/install_guest_test.ps1` | Run elevated inside a Windows test guest, beside `install.ps1`: the installer refuses a config folder that an ordinary user owns or that is a link, and a first install makes it for SYSTEM, Administrators and the service only |
+
+The last three are recorded in [the Proxmox guide](proxmox.md#security-checks); `security.py` also ran
+on the VMware and VirtualBox Linux guests.
 
 ## Speed
 

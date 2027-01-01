@@ -214,6 +214,37 @@ C:\vmmcp\venv\Scripts\python.exe mcp-server\tests\e2e\proxmox\over_ssh.py root@1
 /root/.local/share/pipx/venvs/vmmcp/bin/python smoke.py /root/vmmcp/vms.toml pve-linux-serial pve-windows-serial
 ```
 
+### Security checks
+
+Run after the security fixes that follow 0.2.0, with the agents built from the same commit. On the
+host, then on the node, then as SYSTEM in the Windows guest:
+
+```powershell
+C:\vmmcp\venv\Scripts\python.exe mcp-server\tests\e2e\security.py C:\vmmcp\vms.toml pve-linux pve-linux-tools pve-windows pve-windows-tools
+```
+
+```sh
+P=/root/.local/share/pipx/venvs/vmmcp/bin/python
+$P stream_rules.py /var/run/qemu-server/101.serial1 /root/vmmcp/pve-linux.token
+$P stream_rules.py /var/run/qemu-server/102.serial0 /root/vmmcp/pve-windows.token --windows
+$P stream_rules.py vsock:42:8765 /root/vmmcp/pve-linux.token
+qm guest exec 102 --timeout 600 -- powershell -NoProfile -ExecutionPolicy Bypass -File 'C:\Windows\Temp\vmmcp-test\install_guest_test.ps1'
+```
+
+| Check | Linux guest | Windows guest |
+|---|---|---|
+| A 3 MiB answer is refused at a 1 MiB `max_file_bytes`, and the entry works afterwards: `network` and `guest_tools` | pass | pass |
+| `guest_tools` requests are in `/run/vmmcp`, mode 700, root's; user `nobody` cannot list it; no request in `/tmp` | pass | does not apply |
+| No token, over HTTPS, with a body announced and never sent: 401, and the agent closes the connection after 2 s | pass | pass |
+| A frame with a bad token on the serial port gets 401, and the command that was running finishes with exit code 0 | pass | pass |
+| vsock: a 33rd connection is refused; 32 silent ones are closed after 10 s; a bad token does not keep one; the right token does | pass | not tried |
+| `install_guest_test.ps1`: 12 checks, as SYSTEM, Windows PowerShell 5.1 | does not apply | pass |
+
+For the vsock row the guest got a vsock device for the test (`qm set 101 --args '-device
+vhost-vsock-pci,guest-cid=42'`, then a stop and a start) and the agent `"vsock": 8765` in its config.
+On the Windows guest, a file that the QEMU guest agent makes in `C:\Windows\Temp` can be read by
+Administrators and SYSTEM only, so requests there need no folder of their own.
+
 ## What was found
 
 - Nothing in vmmcp needed changing. `status/current`, `status/start`, `status/shutdown`, and the guest

@@ -200,6 +200,7 @@ Limits to know about:
 | Ubuntu 24.04 guest under VirtualBox 7.2 | `install.sh`, commands and 1 MiB round trips over HTTPS, a COM port and `oneshot` through guest control | pass |
 | Windows Server 2025 guest under VirtualBox 7.2 | `install.ps1`, `cmd.exe` and PowerShell, 1 MiB round trips over HTTPS, a COM port and `oneshot` through guest control | pass |
 | Ubuntu 24.04 guest under VMware Workstation 17.5 | `install.sh`, commands and 1 MiB round trips over HTTPS, a COM port and `oneshot` through `vmrun` | pass |
+| Windows Server 2025 guest under VMware Workstation 17.5 | `install.ps1`, `cmd.exe` and PowerShell, 1 MiB round trips over HTTPS, a COM port and `oneshot` through `vmrun` | pass |
 | Proxmox | nothing | **not tested** |
 
 (*) The vsock host side was the user-space program `vhost-device-vsock`, because the build machine has

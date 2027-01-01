@@ -101,7 +101,7 @@ tell me what fails."*
 | KVM/QEMU through libvirt, on Linux | **Tested** with real Linux guests on x86-64 and ARM64, over every channel |
 | Proxmox VE | Experimental: tested against an imitation of its API |
 | Hyper-V | **Tested** with a Linux and a Windows guest, over every channel: [setup and results](docs/hyperv.md) |
-| VMware Workstation | **Tested** with a Linux guest, over every channel: [setup and results](docs/vmware.md). Windows guests and Fusion not yet |
+| VMware Workstation | **Tested** with a Linux and a Windows guest, over every channel: [setup and results](docs/vmware.md). Fusion not yet |
 | VirtualBox | **Tested** with a Linux and a Windows guest, over every channel: [setup and results](docs/virtualbox.md) |
 
 The agent runs on Linux (x86-64, ARM64, 32-bit ARM, x86, RISC-V) and Windows (x86-64, ARM64). Its

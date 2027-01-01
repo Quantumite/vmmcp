@@ -51,7 +51,7 @@ Windows 11 with Python 3.14 (21 passed, 10 skipped). CI runs them on Linux and W
 pull request (`../.github/workflows/ci.yml`), along with the hooks, ty, the agent's tests and linters,
 the real-agent tier and the Hyper-V scripts.
 
-## Next: a Windows guest on VMware Workstation, then Proxmox
+## Next: Proxmox
 
 Hyper-V is tested with real Linux and Windows guests: `../docs/hyperv.md` has the setup, results and what
 is still open, and `tests/e2e/hyperv/` the two MCP clients used. Hyper-V's lessons apply to the others:
@@ -63,18 +63,18 @@ VirtualBox is tested with real Linux and Windows guests: `../docs/virtualbox.md`
 needed changes to the copy and `rm` arguments of `guestcontrol`; and Windows Server ignores the ACPI
 power button at the logon screen, so `shutdown` goes through Guest Additions first.
 
-VMware Workstation is tested with a real Linux guest: `../docs/vmware.md`, and `tests/e2e/vmware/`.
-Nothing needed changing. A Windows guest on VMware is not tried yet.
+VMware Workstation is tested with real Linux and Windows guests: `../docs/vmware.md`, and
+`tests/e2e/vmware/`. Nothing needed changing; `vmrun stop soft` goes through VMware Tools, so Windows
+shuts down from the logon screen.
 
-Proxmox's code is written from documentation and tested only against imitations. For a Windows guest
-on VMware, and for Proxmox, in this order:
+Proxmox's code is written from documentation and tested only against imitations. For Proxmox, in this
+order:
 
 1. `network` channel with a guest that has the agent. This should need no changes.
-2. `start_on_open` and `on_close`: does `is_running` read the real output correctly? Does a Windows
-   guest at the logon screen obey a soft stop? On VirtualBox it did not.
+2. `start_on_open` and `on_close`: does `is_running` read the real API answer correctly? Does a Windows
+   guest at the logon screen obey the shutdown? On VirtualBox the ACPI button alone did not.
 3. `pipe` channel on a virtual COM port.
-4. `guest_tools` channel. VMware, Windows guest: `C:\Windows\Temp` paths through `vmrun`, and
-   `vm-agent.exe oneshot` started by `runProgramInGuest`. Proxmox: the QEMU guest agent through the API.
+4. `guest_tools` channel: the QEMU guest agent through the API, with Linux and Windows guests.
 5. Then copy `tests/e2e` for that platform. `test_guest.py` only depends on the config file, so a new
    fixture that boots a guest and writes `vms.toml` reuses most of it.
 

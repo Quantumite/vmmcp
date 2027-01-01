@@ -7,6 +7,12 @@ config file.
 
 ## [Unreleased]
 
+### Added
+
+- [docs/proxmox.md](docs/proxmox.md): setting up Proxmox VE with a Linux and a Windows guest, with the
+  server on another computer or on the node (also over SSH), the smallest API role, and what was
+  tested. It passed over every channel with no changes. Proxmox moves from experimental to tested.
+
 ## [0.2.0] - 2027-01-01
 
 Hyper-V, VirtualBox and VMware Workstation are now tested with real Linux and Windows guests, and the

@@ -66,7 +66,8 @@ through `transfer_dir` with `local_file`, so that the LLM does not have to write
 - **VMware** means Workstation or Fusion. `vmrun` takes the guest password on its command line, so
   other users of the host can see it while a call runs.
 - **Proxmox** guest tools need VE 8 or later, the guest agent enabled, and an API token that may use
-  the guest agent. An answer can be at most 16 MiB, so about 12 MB of file.
+  the guest agent: on VE 9, `VM.GuestAgent.Unrestricted`, plus `VM.Audit` and `VM.PowerMgmt` for
+  start and stop. An answer can be at most 16 MiB, so about 12 MB of file.
 - **Pipes**: no login console may use the same serial port in the guest.
 - **Shared folder** is only a faster road for put and pull. Files pass through it under a temporary
   name and are deleted.
@@ -107,13 +108,14 @@ With `channel.type = "network"` or `"pipe"` on Proxmox, this also needs the `[vm
 | Hyper-V | Network, COM-port pipe and start and stop with Linux and Windows guests; PowerShell Direct with Windows | |
 | VirtualBox | Network, COM-port pipe, guest control and start and stop with a Linux and a Windows guest | |
 | VMware Workstation | Network, COM-port pipe, guest tools and start and stop with a Linux and a Windows guest | |
-| Proxmox | | Guest tools, start and stop |
+| Proxmox VE | Network, serial socket (server on the node, also over SSH), guest tools and start and stop with a Linux and a Windows guest | |
 
 The KVM guests ran under QEMU's emulation, without KVM acceleration. On Windows 11 the unit tests
 pass, including a named pipe to an imitated hypervisor. The Hyper-V setup and results are in
 [docs/hyperv.md](https://github.com/Quantumite/vmmcp/blob/main/docs/hyperv.md), VirtualBox's in
-[docs/virtualbox.md](https://github.com/Quantumite/vmmcp/blob/main/docs/virtualbox.md), and VMware's in
-[docs/vmware.md](https://github.com/Quantumite/vmmcp/blob/main/docs/vmware.md).
+[docs/virtualbox.md](https://github.com/Quantumite/vmmcp/blob/main/docs/virtualbox.md), VMware's in
+[docs/vmware.md](https://github.com/Quantumite/vmmcp/blob/main/docs/vmware.md), and Proxmox's in
+[docs/proxmox.md](https://github.com/Quantumite/vmmcp/blob/main/docs/proxmox.md).
 `CLAUDE.md` lists the test commands and what to do next on Windows.
 
 ## Extending

@@ -49,15 +49,15 @@ With no channel option, only `oneshot` is set up and no service runs.
 
 The agent starts as a limited account (`vm-agent` on Linux, LocalService on Windows). Add
 `--full-control` or `-FullControl` to run it as root or LocalSystem, which the LLM needs in order to
-install software or change system settings. Either way the service has its own SID,
-`NT SERVICE\vm-agent`, and only that, SYSTEM and administrators may read the token: other services that
-run as LocalService may not.
+install software or change system settings. On Linux the token is readable by root and group
+`vm-agent`. On Windows the service has its own SID, `NT SERVICE\vm-agent`, and only that, SYSTEM and
+administrators may read the token: other services that run as LocalService may not.
 
 On Windows, the service's desktop is invisible: nothing it starts is ever seen. `-Desktop` adds a
 helper that the service starts in a signed-in user's session, as that user, so the LLM can open a
-program on their screen and close it again (`session` and `detach` on exec, `close_program`). It lets
-whoever holds the token act as anyone who signs in, so it is off unless asked for. See
-`../protocol/PROTOCOL.md`, "Desktop helper".
+program on their screen and close it again (`session` and `detach` on exec, and the `desktop` and
+`close` operations). It lets whoever holds the token act as anyone who signs in, so it is off unless
+asked for. See [`../protocol/PROTOCOL.md`](../protocol/PROTOCOL.md#desktop-helper-windows).
 
 Then give the host two files, over a channel you trust:
 
@@ -86,7 +86,7 @@ port is the usual choice (`/dev/ttyS1`, `COM2`).
 | Hyper-V | `Set-VMComPort -VMName NAME 2 \\.\pipe\NAME-agent`, then a full stop and start | `\\.\pipe\NAME-agent` |
 | VMware Workstation | VM powered off: Add > Serial Port > Output to named pipe. "This end is the server", "The other end is an application" | `\\.\pipe\...`, or a Unix socket on a Linux host |
 | VirtualBox | Serial port 2, Host Pipe, "Connect to existing pipe/socket" off | `\\.\pipe\...`, or a Unix socket on a Linux host |
-| Proxmox | `qm set VMID -serial1 socket`, then a full stop and start | `/var/run/qemu-server/VMID.serial1`, on the node, root's only |
+| Proxmox | `qm set VMID -serial1 socket`, then a full stop and start. `serialN` is `ttySN`, COM(N+1), in the guest | `/var/run/qemu-server/VMID.serialN`, on the node, root's only |
 
 These come from the vendors' documentation, and have since been used on each real product except
 ESXi:
@@ -95,7 +95,7 @@ ESXi:
 [VMware](https://docs.vmware.com/en/VMware-Workstation-Pro/17/com.vmware.ws.using.doc/GUID-70C25BED-6791-4AF2-B530-8030E39ED749.html),
 [VirtualBox](https://docs.oracle.com/en/virtualization/virtualbox/6.0/user/serialports.html),
 [Proxmox](https://pve.proxmox.com/wiki/Serial_Terminal).
-Only VMware Workstation was looked up; ESXi is different.
+The [platform guides](../docs/README.md) show each in full.
 
 A virtio-serial port is much faster than an emulated serial port. In a test VM, putting 1 MiB took
 0.14 seconds instead of 9. Under Proxmox it needs a custom `args` line. Name the port `vm-agent`
@@ -121,17 +121,17 @@ Several connections can be open at once. Windows guests and Hyper-V sockets are 
 | Setting | Default | Meaning |
 |---|---|---|
 | `listen` | off | One IP address and port |
-| `tls_cert`, `tls_key` | made by `init` | PEM files |
+| `tls_cert`, `tls_key` | written by `init` with `-listen` | PEM files |
 | `allow_plaintext` | false | Permit HTTP beyond loopback |
 | `serial`, `serial_baud` | off, 115200 | List of ports |
 | `vsock` | off | vsock port, Linux guests only |
-| `token_file` | `token` | At least 32 characters; `VM_AGENT_TOKEN` also works |
+| `token_file` | written by `init` (`token`) | At least 32 characters; `VM_AGENT_TOKEN` also works. Neither: it does not start |
 | `default_timeout_s`, `max_timeout_s` | 60, 3600 | Command time limits |
 | `max_output_bytes` | 1 MiB | Kept from each of stdout and stderr; the rest is dropped and `truncated` is true |
 | `max_file_bytes` | 1 GiB | Largest put, pull or copy |
 | `max_concurrent_execs` | 8 | Over this, 429 |
 | `default_cwd` | home folder | Where commands start |
-| `log_file` | stderr; a file on Windows | Set aside at start once over 10 MiB, otherwise not rotated |
+| `log_file` | stderr; `init` sets a file on Windows | Set aside at start once over 10 MiB, otherwise not rotated |
 
 ## Architectures and extending it
 
@@ -142,8 +142,9 @@ Several connections can be open at once. Windows guests and Hyper-V sockets are 
 
 Others, such as ppc64le and s390x, build with `GOOS=linux GOARCH=... go build`. No change is needed.
 
-The core (`ops.go`, `http.go`, `stream.go`, `oneshot.go`) is portable and reaches the machine only
-through two interfaces in `platform.go`:
+The core (`ops.go`, `http.go`, `stream.go`, `streamclient.go`, `oneshot.go`, `desktop.go`) is portable.
+It reaches the machine through the interfaces in `platform.go` (`Platform`, `VsockListener`,
+`ProcTree`, `Arch`) and `Desktop` in `desktop.go`. Two matter when porting:
 
 - **`Platform`**, one for each operating system: the shell, process trees, exit codes, file owners and
   serial ports and vsock. To add one, write `platform_GOOS.go`, `serial_GOOS.go` and `vsock_GOOS.go` that define `hostPlatform`,
@@ -158,7 +159,8 @@ Elsewhere `hypervisor` is empty.
 
 ## Safety
 
-- It does not start without a token, or with a token file that every local user can read.
+- It does not start without a token. On Linux it also refuses a token file that every local user can
+  read; on Windows the installer sets who may read it.
 - It binds only to the address you name, and refuses plain HTTP beyond loopback unless told otherwise.
 - A timeout kills the command and everything it started. So does a host that disconnects.
 - The log has one line for each request, with a command's length and hash but never its text or the
@@ -172,7 +174,9 @@ Limits to know about:
 - On Linux, a process that both detaches and clears its environment can outlive a timeout.
 - A background process started by a command that finishes normally keeps running. Redirect its output.
 - Through guest tools, `oneshot` runs as the account that the guest tool uses, which is root for the QEMU
-  guest agent. The limited account does not apply there.
+  guest agent. The limited account does not apply there, and that account must be able to read the
+  token: root or group `vm-agent` on Linux, an administrator on Windows. Otherwise `oneshot` exits 1
+  with no answer.
 - A shared folder may refuse file modes. The put or copy still succeeds, and the log has a warning.
 - Commands run as the agent's own account, so they can read the token file.
 - On a serial port, one request runs at a time.
@@ -196,21 +200,17 @@ Limits to know about:
 | Ubuntu 24.04 guest under libvirt, by the MCP server's tests | `install.sh`, commands and files over network, serial and virtio-serial, and a 9p shared folder | pass |
 | The kernel's own vsock host side (`/dev/vhost-vsock`), by the MCP server's tests, in a VM inside a VM | A program put and run, and 2 MB put and pulled, with a 6.8.0-31 guest kernel | pass |
 | Windows 11 on x86-64 | `go test ./...`: `cmd.exe`, the job object that kills a process tree, files, HTTPS and `oneshot` | pass |
-| Windows Server 2025 guest under Hyper-V, by the MCP server's clients | `install.ps1` (install and upgrade), the service, `cmd.exe` and PowerShell, 1 MiB round trips over HTTPS, a COM port and `oneshot` through PowerShell Direct | pass |
-| Ubuntu 24.04 guest under Hyper-V | `install.sh`, commands and 1 MiB round trips over HTTPS and a COM port (`/dev/ttyS1`) | pass |
-| Ubuntu 24.04 guest under VirtualBox 7.2 | `install.sh`, commands and 1 MiB round trips over HTTPS, a COM port and `oneshot` through guest control | pass |
-| Windows Server 2025 guest under VirtualBox 7.2 | `install.ps1`, `cmd.exe` and PowerShell, 1 MiB round trips over HTTPS, a COM port and `oneshot` through guest control | pass |
-| Ubuntu 24.04 guest under VMware Workstation 17.5 | `install.sh`, commands and 1 MiB round trips over HTTPS, a COM port and `oneshot` through `vmrun` | pass |
-| Windows Server 2025 guest under VMware Workstation 17.5 | `install.ps1`, `cmd.exe` and PowerShell, 1 MiB round trips over HTTPS, a COM port and `oneshot` through `vmrun` | pass |
-| Ubuntu 24.04 guest under Proxmox VE 9.3 | `install.sh`, commands and 1 MiB round trips over HTTPS, a serial socket and `oneshot` through the QEMU guest agent | pass |
-| Windows Server 2025 guest under Proxmox VE 9.3 | `install.ps1`, `cmd.exe` and PowerShell, 1 MiB round trips over HTTPS, COM1 and `oneshot` through the QEMU guest agent | pass |
 
 (*) The vsock host side was the user-space program `vhost-device-vsock`, because the build machine has
 no `/dev/vhost-vsock`. The guest side is the real kernel driver.
 
+Under Hyper-V, VirtualBox, VMware Workstation and Proxmox VE, `install.sh` and `install.ps1`, the
+service, and every channel were tested with an Ubuntu 24.04 and a Windows Server 2025 guest: see the
+[platform guides](../docs/README.md).
+
 ## Build and test
 
-Go 1.27 or later. The one dependency, `golang.org/x/sys`, is downloaded by the first build:
+Go, the version in `go.mod`. The one dependency, `golang.org/x/sys`, is downloaded by the first build:
 
 ```sh
 CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o vm-agent .
@@ -226,27 +226,13 @@ go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
 End-to-end tests with the MCP server are in `../mcp-server/tests`.
 
-## Picking this up on Windows
-
-The Windows code passes under Wine, and `go test ./...` passes on Windows 11. The rest has never run
-on Windows. Check these first, in this order:
-
-1. `go test ./...` in this folder, which CI also runs on Windows. It covers `cmd.exe`, the job object
-   that kills a process tree, files, HTTPS and `oneshot`.
-2. `install.ps1 -Listen ...` in a VM: the service starts as LocalService, stops cleanly, and starts
-   after a reboot. Then `-FullControl`, an upgrade and `-Uninstall`.
-3. `"interpreter": "powershell"`: accented output, `exit 3`, and a failing native command.
-   See `scriptCommand` in `ops.go`.
-4. A COM port in the VM. The timeouts in `serial_windows.go` are a 5 ms gap or half a second. The
-   setting usually advised, all ones, never returned a read under Wine, so it is not used.
-
-The linter runs on Windows too, for both systems. `go install` puts it in `%USERPROFILE%\go\bin`, which
-must be on `PATH`:
+**On Windows** the linter runs too, for both systems. `go install` puts it in `%USERPROFILE%\go\bin`,
+which must be on `PATH`:
 
 ```powershell
 $env:GOOS = 'linux'; golangci-lint run; $env:GOOS = 'windows'; golangci-lint run; Remove-Item Env:GOOS
 ```
 
-For Wine, map a COM port with `reg add "HKLM\Software\Wine\Ports" /v COM5 /d /tmp/ptylink`, then run
+**Under Wine**, map a COM port with `reg add "HKLM\Software\Wine\Ports" /v COM5 /d /tmp/ptylink`, then run
 `TestExternalSerial` with `VM_AGENT_PTY_LINK=/tmp/ptylink` and `VM_AGENT_PTY_CMD` set to the command
 that runs `vm-agent.exe` with `"serial": ["COM5"]` and the test token.

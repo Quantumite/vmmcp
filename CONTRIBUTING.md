@@ -31,7 +31,8 @@ uvx prek install              # from the repository root: run the checks before 
 
 ## Checks
 
-CI runs all of these on every pull request, on Linux and Windows. Run the ones for what you changed:
+CI runs all of these on every push and pull request; the server's and agent's tests run on Linux and
+Windows. Run the ones for what you changed:
 
 ```sh
 uvx prek run --all-files                      # file hygiene, ruff, zizmor, gitleaks, gofmt
@@ -43,23 +44,22 @@ uv run pytest tests/test_vmmcp.py             # unit tests, no VM needed
 cd ../vm-agent
 go vet ./... && go test ./...
 golangci-lint run                             # also with GOOS=windows
+go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 ```
 
-`mcp-server/CLAUDE.md` lists the slower tiers: the server against the real agent, the Hyper-V scripts,
-and real guests under libvirt. If your change touches a platform, say in the pull request which of
-those you ran and on what.
+`mcp-server/CLAUDE.md`, "Tests", lists the slower tiers: the server against the real agent, the
+Hyper-V scripts, and real guests under libvirt. The agent's own extras (other architectures, a
+throwaway VM) are in `vm-agent/README.md`, "Build and test". For Hyper-V, VirtualBox, VMware and
+Proxmox, the [platform guides](docs/README.md) show how they were tested by hand. If your change
+touches a platform, say in the pull request which of those you ran and on what.
 
 A `# noqa`, `# ty: ignore` or `//nolint` needs a reason after it.
 
 ## Rules the code keeps
 
-- A command must never run twice. Retry only what was never sent, or `health`.
-- Tokens and passwords never go into results, errors, logs or a public process list. Pass them to
-  scripts through the environment or stdin, never by building script text.
-- The guest is not trusted. Anything read from it is checked before the host acts on it.
-- Never assume the guest has the host's operating system or processor.
-- Temporary files are deleted, on failure too.
-- In the server, failures the LLM should read are raised as `VmError`.
+They are in [`mcp-server/CLAUDE.md`](mcp-server/CLAUDE.md#rules), "Rules", and hold for the agent too:
+a command never runs twice, secrets stay out of results, logs and process lists, the guest is not
+trusted, and temporary files are always deleted.
 
 ## Pull requests
 

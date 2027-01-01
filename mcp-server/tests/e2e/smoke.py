@@ -3,7 +3,7 @@
 usage: python smoke.py CONFIG VM [VM ...]
 
 Run it with the Python of the environment vmmcp is installed in. A VM whose name contains "windows" gets
-Windows commands. CONFIG must set [server] transfer_dir. See docs/hyperv.md.
+Windows commands. CONFIG must set [server] transfer_dir. See docs/README.md.
 """
 
 import asyncio

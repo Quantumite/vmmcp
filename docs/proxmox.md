@@ -34,14 +34,8 @@ A Proxmox guest can be reached in two ways, and both were tested:
 | `start_on_open`, `on_close` | pass | pass, with and without the guest agent |
 
 Nothing in vmmcp needed changing: the code written from Proxmox's documentation worked as it was. Each
-pass is the whole tool set: `open_vm`, `run_command` (exit code, stdout, stderr), `run_code`, `put_file`
-and `pull_file` of 1 MiB with the hash checked in the guest, a 3-second timeout, `close_vm`.
-
-| Speed, 1 MiB | put, Linux | pull, Linux | put, Windows | pull, Windows |
-|---|---|---|---|---|
-| network | under 0.1 s | under 0.1 s | under 0.1 s | under 0.1 s |
-| serial socket | 53 s | 9 s | 63 s | 14 s |
-| guest tools | 23 s | 3 s | 13 s | 2 s |
+pass is the [whole tool set](README.md#what-a-pass-means); the timings are in [one table for every
+platform](README.md#speed).
 
 A `guest_tools` command takes about 1 to 2 s: the request is written into the guest, run, and the answer
 read back and deleted, each an API call. With `start_on_open`, `open_vm` found the VM off, started it and
@@ -207,13 +201,11 @@ the VM; add one to allow that.
 
 ## 5. Testing
 
-`smoke.py` from `mcp-server/tests/e2e/hyperv/` works for any platform; on the node, run it with the
-Python of vmmcp's pipx environment. In `mcp-server/tests/e2e/proxmox/`, `lifecycle.py` shuts the VM
-down through the API, checks that `open_vm` starts it and `close_vm` stops it, and starts it again at
-the end; `over_ssh.py` starts the server on the node over SSH, as an MCP client elsewhere would:
+The [test clients](README.md#the-test-clients). Proxmox's `lifecycle.py` stops and starts the VM
+through the API; on the node, run `smoke.py` with the Python of vmmcp's pipx environment:
 
 ```powershell
-C:\vmmcp\venv\Scripts\python.exe mcp-server\tests\e2e\hyperv\smoke.py C:\vmmcp\vms.toml pve-linux pve-linux-tools
+C:\vmmcp\venv\Scripts\python.exe mcp-server\tests\e2e\smoke.py C:\vmmcp\vms.toml pve-linux pve-linux-tools
 C:\vmmcp\venv\Scripts\python.exe mcp-server\tests\e2e\proxmox\lifecycle.py C:\vmmcp\vms.toml pve-linux-life
 C:\vmmcp\venv\Scripts\python.exe mcp-server\tests\e2e\proxmox\over_ssh.py root@192.168.200.2 /root/vmmcp/vms.toml pve-linux-serial
 ```

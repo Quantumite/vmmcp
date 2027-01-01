@@ -74,8 +74,9 @@ url = "https://192.168.122.10:8765"
 ca_file = "/home/me/vmmcp/ubuntu.pem"
 ```
 
-Then check it with `vmmcp --config vms.toml --check`. It also shows where it found each platform's
-tool (`vmrun`, `VBoxManage`, PowerShell for Hyper-V, `virsh`), which you need not configure.
+Then check it with `vmmcp --config vms.toml --check`. It also shows where it found the tool each
+configured platform needs (`vmrun`, `VBoxManage`, PowerShell for Hyper-V, `virsh`), which you need not
+configure.
 [`vms.example.toml`](mcp-server/vms.example.toml) shows every platform and channel.
 
 **4. Add it to your MCP client.** Most clients take this:
@@ -105,12 +106,12 @@ tell me what fails."*
 | VMware Workstation | **Tested** with a Linux and a Windows guest, over every channel: [setup and results](docs/vmware.md). Fusion not yet |
 | VirtualBox | **Tested** with a Linux and a Windows guest, over every channel: [setup and results](docs/virtualbox.md) |
 
-The agent runs on Linux (x86-64, ARM64, 32-bit ARM, x86, RISC-V) and Windows (x86-64, ARM64). Its
-installer and service have run on Windows Server 2025 under Hyper-V; Windows on ARM64 has not been tried.
-The server's tests pass on Linux and Windows; macOS should work but has not been tried. Each part's
-README lists exactly what was tested.
+Each guide has the setup, what passed and what was found; [docs/README.md](docs/README.md) lists them,
+with one table of speeds. The agent runs on Linux (x86-64, ARM64, 32-bit ARM, x86, RISC-V) and Windows
+(x86-64, ARM64). The server runs on Linux and Windows; macOS should work but has not been tried.
 
-If you try an experimental platform, please
+Not tried yet: VMware Fusion, Proxmox VE 8, Windows guests on KVM, Windows on ARM64 and macOS hosts. If
+you try one, please
 [say how it went](https://github.com/Quantumite/vmmcp/issues/new?template=platform_report.yml), whether
 it worked or not.
 
@@ -119,7 +120,7 @@ it worked or not.
 This gives an LLM a shell on your virtual machines, and anyone who holds a VM's token can run commands
 there. Use VMs that you can afford to lose, keep tokens out of git, and read the Safety sections of
 [the server's](mcp-server/README.md) and [the agent's](vm-agent/README.md) READMEs. The agent runs as a
-limited account unless you install it with `--full-control`.
+limited account unless you install it with `--full-control` (`-FullControl` on Windows).
 
 ## The repository
 
@@ -128,6 +129,7 @@ limited account unless you install it with `--full-control`.
 | [`mcp-server/`](mcp-server/README.md) | The MCP server, in Python. Runs on the VM host or anywhere that can reach the VM |
 | [`vm-agent/`](vm-agent/README.md) | The agent, in Go. One program with nothing else to install |
 | [`protocol/`](protocol/PROTOCOL.md) | The message format between the two |
+| [`docs/`](docs/README.md) | A setup guide and test results for each platform |
 
 ## Contributing
 

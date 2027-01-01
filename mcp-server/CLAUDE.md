@@ -56,7 +56,7 @@ the real-agent tier and the Hyper-V scripts.
 ## Tested platforms
 
 Hyper-V is tested with real Linux and Windows guests: `../docs/hyperv.md` has the setup, results and what
-is still open, and `tests/e2e/hyperv/` the two MCP clients used. Hyper-V's lessons apply to the others:
+is still open. The MCP clients used for every platform are in `tests/e2e/` (see `../docs/README.md`). Hyper-V's lessons apply to the others:
 MCP clients may start the server with a short environment, and a Windows guest's COM port needs the
 agent's large input buffer.
 
@@ -71,8 +71,7 @@ shuts down from the logon screen.
 
 Proxmox VE is tested with real Linux and Windows guests, with the server on another computer and on
 the node (also over SSH): `../docs/proxmox.md`, and `tests/e2e/proxmox/`. Nothing needed changing. The
-API role needs only `VM.Audit,VM.PowerMgmt,VM.GuestAgent.Unrestricted` on VE 9. The serial sockets are
-root's, on the node. A nested Windows guest needs UEFI and the no-prompt boot image.
+smallest API role is in that doc. The serial sockets are root's, on the node. A nested Windows guest needs UEFI and the no-prompt boot image.
 
 ## Next: ideas measured on Proxmox, not built
 

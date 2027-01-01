@@ -7,7 +7,7 @@ import base64
 import json
 import time
 
-from . import procs
+from . import locate, procs
 from .config import Config, Vm
 from .errors import VmError
 
@@ -17,7 +17,7 @@ class Virsh:
         self.cfg, self.vm = cfg, vm
 
     async def run(self, command: str, *args: str) -> str:
-        argv = [self.cfg.virsh, "-q", "-c", self.vm.libvirt_uri, command, "--domain", self.vm.ref, *args]
+        argv = [locate.tool(self.cfg, "virsh"), "-q", "-c", self.vm.libvirt_uri, command, "--domain", self.vm.ref, *args]
         return await procs.run(argv, timeout=120)
 
     async def agent(self, *calls: tuple[str, dict]) -> list:
@@ -29,7 +29,7 @@ class Virsh:
             call = json.dumps({"execute": name, "arguments": args}).replace("'", "\\u0027")
             lines.append(f"qemu-agent-command --domain '{quoted}' --timeout 30 --cmd '{call}'\n")
         out, err = await procs.run_with_input(
-            [self.cfg.virsh, "-q", "-c", self.vm.libvirt_uri], "".join(lines), timeout=60 + 5 * len(calls), secrets=self.vm.secrets
+            [locate.tool(self.cfg, "virsh"), "-q", "-c", self.vm.libvirt_uri], "".join(lines), timeout=60 + 5 * len(calls), secrets=self.vm.secrets
         )
         # virsh echoes its input, but only an answer starts a line like this. It reports errors on
         # stderr and still exits with 0.

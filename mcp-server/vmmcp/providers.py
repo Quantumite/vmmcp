@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 from typing import Protocol
 
-from . import procs
+from . import locate, procs
 from .config import Config, Vm
 from .errors import VmError
 from .libvirt import Virsh
@@ -45,7 +45,7 @@ class HyperV:
     async def _ps(self, script: str) -> str:
         try:
             return await procs.run(
-                [self.cfg.powershell, "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; " + script],
+                [locate.tool(self.cfg, "powershell"), "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; " + script],
                 timeout=TIMEOUT,
                 env={"VMMCP_VM": self.vm.ref},
             )
@@ -69,7 +69,7 @@ class VMware:
         self.cfg, self.vm = cfg, vm
 
     async def _vmrun(self, *args: str) -> str:
-        return await procs.run([self.cfg.vmrun, "-T", self.cfg.vmrun_type, *args], timeout=TIMEOUT)
+        return await procs.run([locate.tool(self.cfg, "vmrun"), "-T", locate.vmrun_type(self.cfg), *args], timeout=TIMEOUT)
 
     async def is_running(self) -> bool:
         want = os.path.normcase(os.path.normpath(self.vm.ref))  # noqa: ASYNC240 - string work, no I/O
@@ -88,7 +88,7 @@ class VirtualBox:
         self.cfg, self.vm = cfg, vm
 
     async def _vbox(self, *args: str) -> str:
-        return await procs.run([self.cfg.vboxmanage, *args], timeout=TIMEOUT)
+        return await procs.run([locate.tool(self.cfg, "vboxmanage"), *args], timeout=TIMEOUT)
 
     async def is_running(self) -> bool:
         return 'VMState="running"' in await self._vbox("showvminfo", self.vm.ref, "--machinereadable")

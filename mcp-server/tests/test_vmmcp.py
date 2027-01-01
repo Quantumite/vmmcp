@@ -14,7 +14,7 @@ from fake_tools import Proxmox, proxmox
 from mcp import Client, StdioServerParameters
 from stub_agent import TOKEN, Http, Stream, TcpStream, serve
 
-from vmmcp import config, frames
+from vmmcp import config, frames, locate, procs
 from vmmcp.errors import VmError
 from vmmcp.server import build
 from vmmcp.sessions import Manager
@@ -465,3 +465,119 @@ def test_config_errors(tmp_path, p, g, c, message):
 
 def test_config_never_prints_secrets(env):
     assert TOKEN not in repr(config.load(env / "vms.toml")) and "guest-pw" not in repr(config.load(env / "vms.toml"))
+
+
+# --- Finding the platforms' tools (vmmcp/locate.py) ---------------------------------------------
+
+
+@pytest.fixture
+def no_tools(tmp_path, monkeypatch):
+    """No tool on PATH, and the usual install folders replaced by two empty ones."""
+    folders = [tmp_path / "first", tmp_path / "second"]
+    for f in folders:
+        f.mkdir()
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    monkeypatch.setattr(locate, "_folders", lambda name: iter(map(str, folders)))
+    locate._resolve.cache_clear()
+    yield folders
+    locate._resolve.cache_clear()
+
+
+def exe(folder, name="vmrun"):
+    path = folder / (name + ".exe" if WINDOWS else name)
+    path.write_text("")
+    path.chmod(0o755)
+    return str(path)
+
+
+def test_tool_found_in_an_install_folder(no_tools):
+    found = exe(no_tools[1])
+    assert locate.tool(config.Config({}), "vmrun") == found
+
+
+def test_tool_setting_may_name_the_program_or_its_folder(no_tools, tmp_path):
+    found = exe(tmp_path)
+    assert locate.tool(config.Config({}, vmrun=found), "vmrun") == found
+    assert locate.tool(config.Config({}, vmrun=str(tmp_path)), "vmrun") == found
+
+
+def test_tool_setting_that_does_not_exist_names_what_was_found(no_tools, tmp_path):
+    with pytest.raises(VmError, match="vmrun = '.*nowhere.*' does not exist.$"):
+        locate.tool(config.Config({}, vmrun=str(tmp_path / "nowhere" / "vmrun.exe")), "vmrun")
+    found = exe(no_tools[0])
+    locate._resolve.cache_clear()
+    with pytest.raises(VmError, match="was found at .*first.*remove the setting"):
+        locate.tool(config.Config({}, vmrun=str(tmp_path / "nowhere" / "vmrun.exe")), "vmrun")
+    assert locate.tool(config.Config({}), "vmrun") == found
+
+
+def test_missing_tool_says_where_it_looked_and_what_to_set(no_tools):
+    with pytest.raises(VmError) as e:
+        locate.tool(config.Config({}), "vboxmanage")
+    text = str(e.value)
+    assert "VBoxManage" in text and "PATH" in text and str(no_tools[0]) in text and str(no_tools[1]) in text
+    assert "set vboxmanage under [server]" in text
+
+
+def test_missing_tool_is_reported_by_check(no_tools, tmp_path):
+    vm = config.Vm(name="w", platform="vmware", ref="w.vmx", guest_os="windows", token="t", channel=config.Channel(type="network", url="https://x"))
+    cfg = config.Config({"w": vm, "p": dataclasses.replace(vm, name="p", platform="proxmox")})
+    assert list(locate.report(cfg)) == ["vmrun"] and isinstance(locate.report(cfg)["vmrun"], VmError)
+    found = exe(no_tools[0])
+    locate._resolve.cache_clear()
+    assert locate.report(cfg) == {"vmrun": found}
+
+
+def test_windows_folders_in_order(monkeypatch):
+    registry = {
+        (r"SOFTWARE\VMware, Inc.\VMware Workstation", "InstallPath"): r"D:\Apps\VMware\VMware Workstation",
+        (r"SOFTWARE\Oracle\VirtualBox", "InstallDir"): r"D:\Apps\Oracle\VirtualBox",
+    }
+    monkeypatch.setattr(locate, "_registry", lambda key, value: registry.get((key, value), ""))
+    monkeypatch.setattr(locate, "_program_files", lambda: [r"C:\Program Files", r"C:\Program Files (x86)"])
+    # VMware's installer puts its bin folder on PATH; vmrun.exe is one folder up.
+    monkeypatch.setenv("PATH", r"C:\Windows;E:\VMware\VMware Workstation\bin")  # as on Windows
+    monkeypatch.delenv("VBOX_MSI_INSTALL_PATH", raising=False)
+    monkeypatch.delenv("VBOX_INSTALL_PATH", raising=False)
+    vmrun = [f for f in locate._windows_folders("vmrun") if f]
+    assert vmrun[0] == r"D:\Apps\VMware\VMware Workstation"
+    assert r"E:\VMware\VMware Workstation" in vmrun
+    assert r"C:\Program Files (x86)\VMware\VMware Workstation" in vmrun
+    vbox = [f for f in locate._windows_folders("VBoxManage") if f]
+    assert vbox == [r"D:\Apps\Oracle\VirtualBox", r"C:\Program Files\Oracle\VirtualBox", r"C:\Program Files (x86)\Oracle\VirtualBox"]
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="a Mac always uses fusion")
+def test_vmrun_type(monkeypatch):
+    assert locate.vmrun_type(config.Config({}, vmrun_type="player")) == "player"
+    if WINDOWS:
+        player_only = {(r"SOFTWARE\VMware, Inc.\VMware Player", "InstallPath"): r"C:\VMware\Player"}
+        monkeypatch.setattr(locate, "_registry", lambda key, value: player_only.get((key, value), ""))
+        assert locate.vmrun_type(config.Config({})) == "player"
+        monkeypatch.setattr(locate, "_registry", lambda key, value: r"C:\VMware")
+    assert locate.vmrun_type(config.Config({})) in ("ws", "player")
+
+
+@pytest.mark.skipif(not WINDOWS, reason="Windows only")
+def test_windows_powershell_found_without_path(monkeypatch):
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.delenv("SystemRoot", raising=False)
+    locate._resolve.cache_clear()
+    try:
+        found = locate.tool(config.Config({}), "powershell")
+    finally:
+        locate._resolve.cache_clear()
+    assert found.lower().endswith(r"\windowspowershell\v1.0\powershell.exe") and Path(found).is_file()
+    assert Path(procs.environment()["SystemRoot"]).is_dir()
+
+
+async def test_list_vms_shows_a_missing_tool(no_tools):
+    vm = config.Vm(name="w", platform="vmware", ref="w.vmx", guest_os="windows", token="t", channel=config.Channel(type="network", url="https://x"))
+    cfg = config.Config({"w": vm, "p": dataclasses.replace(vm, name="p", platform="proxmox")})
+    async with Client(build(cfg)) as c:
+        listed = {v["name"]: v for v in (await ok(c, "list_vms"))["vms"]}
+    assert "cannot find vmrun" in listed["w"]["problem"] and "problem" not in listed["p"]
+    exe(no_tools[0])
+    locate._resolve.cache_clear()
+    async with Client(build(cfg)) as c:
+        assert all("problem" not in v for v in (await ok(c, "list_vms"))["vms"])

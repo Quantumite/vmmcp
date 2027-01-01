@@ -70,11 +70,12 @@ class Vm:
 class Config:
     vms: dict[str, Vm]
     transfer_dir: Path | None = None
-    vmrun: str = "vmrun"
-    vmrun_type: str = "ws"
-    vboxmanage: str = "VBoxManage"
-    virsh: str = "virsh"
-    powershell: str = "powershell.exe"
+    # The platforms' tools. Unset: vmmcp.locate finds them. Set: a path to the program or its folder.
+    vmrun: str | None = None
+    vmrun_type: str | None = None  # unset: ws, fusion on a Mac, player with VMware Player alone
+    vboxmanage: str | None = None
+    virsh: str | None = None
+    powershell: str | None = None
     default_timeout_s: float = 60
     max_timeout_s: float = 3600
     max_output_chars: int = 100_000

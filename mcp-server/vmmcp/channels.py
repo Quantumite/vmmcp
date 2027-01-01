@@ -19,7 +19,7 @@ from typing import Protocol
 
 import httpx
 
-from . import procs
+from . import locate, procs
 from .config import Config, Vm
 from .errors import VmError
 from .frames import StreamTransport
@@ -119,7 +119,7 @@ try {
             "VMMCP_GREQ": _guest_path(self.vm, req), "VMMCP_GRESP": _guest_path(self.vm, resp),
             "VMMCP_AGENT": _oneshot(self.vm, req, resp)[0],
         }  # fmt: skip
-        argv = [self.cfg.powershell, "-NoProfile", "-NonInteractive", "-Command", self.SCRIPT]
+        argv = [locate.tool(self.cfg, "powershell"), "-NoProfile", "-NonInteractive", "-Command", self.SCRIPT]
         try:
             await procs.run(argv, timeout=timeout + 60, secrets=self.vm.secrets, env=env)
         except VmError as e:
@@ -162,7 +162,7 @@ class VMwareTools(_CopyRunDelete):
 
     async def _vmrun(self, timeout: float, *args: str) -> None:
         ch = self.vm.channel
-        argv = [self.cfg.vmrun, "-T", self.cfg.vmrun_type, "-gu", ch.username, "-gp", ch.password, *args]
+        argv = [locate.tool(self.cfg, "vmrun"), "-T", locate.vmrun_type(self.cfg), "-gu", ch.username, "-gp", ch.password, *args]
         await procs.run(argv, timeout=timeout, secrets=self.vm.secrets)
 
     async def copy_in(self, work, name):
@@ -193,7 +193,7 @@ class VirtualBoxTools(_CopyRunDelete):
         if not pw.exists():
             pw.touch(0o600)
             pw.write_text(self.vm.channel.password)
-        argv = [self.cfg.vboxmanage, "guestcontrol", self.vm.ref, verb]
+        argv = [locate.tool(self.cfg, "vboxmanage"), "guestcontrol", self.vm.ref, verb]
         argv += ["--username", self.vm.channel.username, "--passwordfile", str(pw), *args]
         await procs.run(argv, timeout=timeout, secrets=self.vm.secrets)
 

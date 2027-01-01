@@ -159,10 +159,10 @@ used the Administrator account.
 
 ## 3. The server
 
-```toml
-[server]
-vmrun = 'C:\Program Files (x86)\VMware\VMware Workstation\vmrun.exe'   # not on PATH by default
+The server finds `vmrun` by itself, although the installer's folder on `PATH` is its `bin`, one below
+`vmrun.exe`: it reads the install folder from the registry. `vmmcp --check` shows what it found.
 
+```toml
 [vms.vmw-linux]
 platform = "vmware"
 guest_os = "linux"

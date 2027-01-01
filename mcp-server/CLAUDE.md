@@ -13,6 +13,7 @@ it first, then both sides. Paths and commands below are relative to this folder.
 | `vmmcp/channels.py` | How a request reaches the agent: network, pipe, guest tools |
 | `vmmcp/frames.py` | Stream frames, and opening pipes, sockets and vsock (`connect`) |
 | `vmmcp/providers.py` | Start, stop and state of a VM, per platform |
+| `vmmcp/locate.py` | Finds `vmrun`, `VBoxManage`, PowerShell and `virsh` when the config names none |
 | `vmmcp/libvirt.py`, `proxmox.py` | The calls those two platforms need |
 | `vmmcp/config.py` | The TOML file. Rejects unknown settings |
 
@@ -24,6 +25,7 @@ it first, then both sides. Paths and commands below are relative to this folder.
 - Raise `VmError` for failures the LLM should read. Anything else reaches it as a bare "Error executing tool".
 - The guest is not trusted: see `_read_plain` for the shared folder.
 - Never assume that the guest has the host's OS or processor.
+- Run a platform's tool through `locate.tool`, never by a bare name: MCP clients may drop PATH.
 - Temporary files are always deleted, on failure too.
 
 ## Tests

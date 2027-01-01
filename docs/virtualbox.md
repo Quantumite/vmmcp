@@ -148,10 +148,9 @@ In `install.ps1`, `-Listen 192.168.56.20:8765 -Serial COM2 -AllowFrom 192.168.56
 
 ## 3. The server
 
-```toml
-[server]
-vboxmanage = 'C:\Program Files\Oracle\VirtualBox\VBoxManage.exe'   # not on PATH by default
+The server finds `VBoxManage` by itself; `vmmcp --check` shows where.
 
+```toml
 [vms.vb-linux]
 platform = "virtualbox"
 guest_os = "linux"
@@ -233,4 +232,7 @@ Answered:
 
 Still open:
 
+- The Linux guest's boot sometimes stops about 7 seconds in, in the kernel's driver setup. It happened
+  on the first boot, and again later with four VMware VMs running beside it, where a power cycle did
+  not help. Possibly VirtualBox starved on the Windows Hypervisor Platform; not investigated.
 - VirtualBox on a host without Hyper-V, where it uses VT-x itself, has not been tried.

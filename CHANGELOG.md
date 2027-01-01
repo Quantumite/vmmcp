@@ -15,6 +15,12 @@ config file.
 
 ### Fixed
 
+- The platforms' tools are found without being configured. `vmrun` was not found after a normal
+  VMware install, whose installer puts only its `bin` folder on PATH, and neither was `VBoxManage`. The
+  server now looks on PATH, in the registry (Windows), and in the usual install folders, also when the
+  MCP client starts it without PATH. Hyper-V uses Windows PowerShell by its full path. A setting that
+  names a missing program says so, `vmmcp --check` shows every tool it found, and `list_vms` shows a
+  problem on each VM whose tool is missing.
 - VirtualBox: `guest_tools` failed at the first call on VirtualBox 7.2, which refuses
   `copyfrom --target-directory` into an existing folder and its own `rm --force`.
 - VirtualBox: uploads over a COM port larger than about 256 KiB failed; see Changed.

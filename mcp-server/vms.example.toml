@@ -6,10 +6,14 @@
 [server]
 # The one folder on this machine that put_file and pull_file may use. Leave out to turn it off.
 # transfer_dir = "~/vm-transfer"
-# Full paths, if these are not on PATH:
-# vmrun = 'C:\Program Files (x86)\VMware\VMware Workstation\vmrun.exe'
-# vmrun_type = "fusion"          # on a Mac
-# vboxmanage = 'C:\Program Files\Oracle\VirtualBox\VBoxManage.exe'
+# The platforms' tools are found by themselves: on PATH, where their installer recorded them (the
+# registry on Windows), and in the usual install folders. `vmmcp --check` shows what it found. Set one
+# only if it is somewhere else, to the program or its folder:
+# vmrun = 'D:\Apps\VMware\VMware Workstation\vmrun.exe'
+# vmrun_type = "player"          # found by itself too: ws, fusion on a Mac, player with Player alone
+# vboxmanage = 'D:\Apps\Oracle\VirtualBox'
+# virsh = "/usr/local/bin/virsh"
+# powershell = 'C:\Program Files\PowerShell\7\pwsh.exe'   # Hyper-V; default Windows PowerShell
 # default_timeout_s = 60
 # max_timeout_s = 3600
 

@@ -18,6 +18,7 @@ from typing import Any
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
+from . import locate
 from .config import Config, load
 from .errors import VmError
 from .sessions import Manager
@@ -68,13 +69,16 @@ def build(cfg: Config, manager: Manager | None = None) -> MCPServer:
 
     @tool
     async def list_vms() -> dict[str, Any]:
-        """List the VMs that can be opened, and which are open now."""
-        return {
-            "vms": [
-                {"name": v.name, "platform": v.platform, "guest_os": v.guest_os, "channel": v.channel.type, "open": vms.is_open(v.name)}
-                for v in cfg.vms.values()
-            ]
-        }
+        """List the VMs in the config file, and which are open now. A VM with a problem cannot be opened until it is fixed."""
+        tools = locate.report(cfg)
+
+        def entry(v) -> dict[str, Any]:
+            found = {"name": v.name, "platform": v.platform, "guest_os": v.guest_os, "channel": v.channel.type, "open": vms.is_open(v.name)}
+            if isinstance(problem := tools.get(locate.PLATFORM_TOOLS.get(v.platform, "")), VmError):
+                found["problem"] = str(problem)
+            return found
+
+        return {"vms": [entry(v) for v in cfg.vms.values()]}
 
     @tool
     async def open_vm(vm: str) -> dict[str, Any]:
@@ -219,7 +223,15 @@ def main() -> None:
         cfg = load(args.config)
     except VmError as e:
         sys.exit(f"vmmcp: {e}")
+    tools = locate.report(cfg)
+    missing = {k: v for k, v in tools.items() if isinstance(v, VmError)}
     if args.check:
+        for key, found in tools.items():
+            print(f"{key}: {found}")
+        if missing:
+            sys.exit(f"vmmcp: {len(missing)} tool(s) not found; VMs that need them will fail")
         print(f"OK: {', '.join(cfg.vms)}")
         return
+    for error in missing.values():
+        logging.getLogger("vmmcp").warning("%s", error)
     build(cfg).run()

@@ -74,7 +74,8 @@ url = "https://192.168.122.10:8765"
 ca_file = "/home/me/vmmcp/ubuntu.pem"
 ```
 
-Then check it with `vmmcp --config vms.toml --check`.
+Then check it with `vmmcp --config vms.toml --check`. It also shows where it found each platform's
+tool (`vmrun`, `VBoxManage`, PowerShell for Hyper-V, `virsh`), which you need not configure.
 [`vms.example.toml`](mcp-server/vms.example.toml) shows every platform and channel.
 
 **4. Add it to your MCP client.** Most clients take this:

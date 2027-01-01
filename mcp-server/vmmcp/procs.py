@@ -7,6 +7,7 @@ import os
 import platform
 from collections.abc import Sequence
 
+from . import locate
 from .errors import VmError
 
 
@@ -34,8 +35,11 @@ def environment(extra: dict[str, str] | None = None) -> dict[str, str]:
     Hyper-V cmdlet fails with "Value cannot be null. Parameter name: name".
     """
     env = dict(os.environ)
-    if os.name == "nt" and not env.get("COMPUTERNAME"):
-        env["COMPUTERNAME"] = platform.node()
+    if os.name == "nt":
+        if not env.get("COMPUTERNAME"):
+            env["COMPUTERNAME"] = platform.node()
+        if not env.get("SystemRoot"):  # without it, Windows programs fail in odd ways (sockets, crypto)
+            env["SystemRoot"] = locate.windows_folder()
     return {**env, **(extra or {})}
 
 

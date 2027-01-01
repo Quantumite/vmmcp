@@ -8,8 +8,9 @@ on:
 permissions:
   contents: read
 
+# On main every commit keeps its run: a release needs a passed run for the commit it tags.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: true
 
 defaults:

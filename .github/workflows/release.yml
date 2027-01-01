@@ -10,7 +10,8 @@ name: Release
 # mcp-server/build-constraints.txt, uv by the version below.
 #
 # Before tagging, set the same version in mcp-server/pyproject.toml, mcp-server/server.json (twice)
-# and vm-agent/ops.go.
+# and vm-agent/ops.go. Tag a commit that is, or was, the head of main, and that CI passed there: the
+# check job refuses any other, and waits for a CI run that is still going.
 
 on:
   push:
@@ -22,6 +23,9 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read # to see whether CI passed for this commit
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,6 +36,23 @@ jobs:
           grep -qx "version = \"$v\"" mcp-server/pyproject.toml || { echo "::error::mcp-server/pyproject.toml is not at version $v"; exit 1; }
           grep -qx "var version = \"$v\"" vm-agent/ops.go || { echo "::error::vm-agent/ops.go is not at version $v"; exit 1; }
           [ "$(grep -c "\"version\": \"$v\"" mcp-server/server.json)" = 2 ] || { echo "::error::mcp-server/server.json is not at version $v"; exit 1; }
+      # The jobs below test less than CI does: no Windows, and no Python tests. CI runs for a push to
+      # main, so a run that passed for this commit also shows that the commit was the head of main.
+      - name: Check that CI passed for this commit on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&branch=main&event=push"
+          count='"\([.workflow_runs[] | select(.conclusion == "success")] | length) \([.workflow_runs[] | select(.status != "completed")] | length)"'
+          for _ in $(seq 1 60); do
+            read -r passed running <<<"$(gh api "$runs" --jq "$count")"
+            if [ "$passed" -gt 0 ]; then echo "CI passed for $GITHUB_SHA on main"; exit 0; fi
+            if [ "$running" = 0 ]; then break; fi
+            echo "CI is still running for this commit; waiting"
+            sleep 30
+          done
+          echo "::error::CI has not passed for $GITHUB_SHA as the head of main. Tag a commit that CI passed there; if CI failed for a reason outside the code, run it again and then this workflow."
+          exit 1
 
   agent:
     needs: check

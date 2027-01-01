@@ -246,9 +246,9 @@ async def test_guest_tools_requests_go_into_a_private_folder(env, vm, monkeypatc
     that all of them can read; VMware and VirtualBox use the login's umask."""
     from vmmcp import channels
 
-    private = env / "run" / "vmmcp" if vm in ("kvm", "proxmox") else env / "home" / "guest" / ".vmmcp"
+    private = env / "root" / ".vmmcp" if vm in ("kvm", "proxmox") else env / "home" / "guest" / ".vmmcp"
     private.parent.mkdir(parents=True)
-    monkeypatch.setattr(channels, "PRIVATE_DIR", str(env / "run" / "vmmcp"))
+    monkeypatch.setattr(channels, "PRIVATE_DIR", str(env / "root" / ".vmmcp"))
     monkeypatch.setattr(channels, "HOME_DIR", str(env / "home" / "{}" / ".vmmcp"))
     (env / "vms.toml").write_text((env / "vms.toml").read_text().replace(f'guest_temp_dir = "{env}/guest"', ""))
     async with Client(build(config.load(env / "vms.toml"))) as c:
@@ -281,6 +281,70 @@ def test_a_guest_login_without_a_plain_home_needs_guest_temp_dir(env):
         channels._guest_path(odd, "x")
     own = dataclasses.replace(odd, channel=dataclasses.replace(odd.channel, guest_temp_dir="/srv/private/"))
     assert channels._guest_path(own, "x") == "/srv/private/x"  # the config's own folder wins, whatever the login
+    # A platform with no private folder of its own gets an error, never a folder that everyone shares.
+    with pytest.raises(VmError, match="guest_temp_dir"):
+        channels._guest_path(dataclasses.replace(plain, platform="hyperv"), "x")
+
+
+def test_a_compressed_answer_through_guest_tools_is_refused():
+    """httpx unpacks a body that says it is compressed: 200 KB of zeros packed twice is 200 GB."""
+    import gzip
+
+    from vmmcp import channels
+
+    head = b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n"
+    plain = b'{"ok": true}'
+    assert channels.parse_http_response(head % len(plain) + b"\r\n" + plain)[2] == plain
+    packed = gzip.compress(gzip.compress(bytes(1_000_000)))
+    for encoding in (b"gzip, gzip", b"GZIP", b"deflate", b"br"):
+        with pytest.raises(VmError, match="compressed"):
+            channels.parse_http_response(head % len(packed) + b"Content-Encoding: " + encoding + b"\r\n\r\n" + packed)
+
+
+async def test_a_tool_that_prints_without_end_is_stopped(monkeypatch):
+    """Some platform tools relay what a program in the guest prints."""
+    monkeypatch.setattr(procs, "MAX_OUTPUT", 200_000)
+    for stream in ("stdout", "stderr"):
+        noisy = f"import sys\nwhile True:\n    sys.{stream}.write('x' * 65536)"
+        with pytest.raises(VmError, match="printed more than"):
+            await asyncio.wait_for(procs.run([sys.executable, "-c", noisy], timeout=60), 30)
+    quiet = "import sys\nsys.stdout.write(sys.stdin.read().upper()); sys.stderr.write('e' * 150_000)"
+    assert await procs.run_with_input([sys.executable, "-c", quiet], "abc" * 50_000, timeout=60) == ("ABC" * 50_000, "e" * 150_000)
+    assert await procs.run([sys.executable, "-c", "print('ok')"], timeout=60) == "ok" + os.linesep
+
+
+async def test_a_guest_agent_that_answers_nonsense_gives_a_readable_error(env, monkeypatch):
+    from vmmcp.libvirt import Virsh
+
+    virsh = Virsh(config.load(env / "vms.toml"), config.load(env / "vms.toml").vms["kvm"])
+    answers: list = []
+
+    async def agent(*calls):
+        return [answers.pop(0) if answers else {} for _ in calls]
+
+    monkeypatch.setattr(virsh, "agent", agent)
+    for bad in ([7], [7, {"buf-b64": "!!", "count": 1, "eof": True}], [7, {"count": 1}], [7, "text"]):
+        answers[:] = bad
+        with pytest.raises(VmError, match="cannot read"):
+            await virsh.read("/any", 1000)
+    answers[:] = ["text"]
+    with pytest.raises(VmError, match="cannot read"):
+        await virsh.guest_exec(["/bin/true"], 5)
+    # A byte at a time would start virsh once per byte, for as long as the guest likes.
+    answers[:] = [7] + [{"buf-b64": "eA==", "count": 1, "eof": False}] * 500
+    with pytest.raises(VmError, match="too many small parts"):
+        await virsh.read("/any", 1_000_000)
+    assert len(answers) > 400
+
+
+async def test_a_command_result_is_not_lost_to_a_low_file_limit(env):
+    """max_file_bytes is for files. The command has run by the time its result arrives."""
+    (env / "vms.toml").write_text((env / "vms.toml").read_text().replace("[server]", "[server]\nmax_file_bytes = 1000"))
+    (env / "big").write_bytes(b"x" * 5000)
+    async with Client(build(config.load(env / "vms.toml"))) as c:
+        await ok(c, "open_vm", vm="network")
+        assert len((await ok(c, "run_command", vm="network", command="echo " + "x" * 4000))["stdout"]) > 4000
+        assert "the agent's answer is over" in await fails(c, "pull_file", vm="network", path=str(env / "big"), save_as="big")
 
 
 async def test_a_copy_is_measured_while_the_tool_still_has_the_file_open(tmp_path):
@@ -318,7 +382,8 @@ async def test_a_copy_from_the_guest_that_never_ends_is_stopped(env, vm, monkeyp
         with pytest.raises(ProcessLookupError):  # the tool was killed, not left to fill the disk
             os.kill(pid, 0)
         # VirtualBox writes the file in the VM's own process: only closing the guest session stops that.
-        assert ("closesession" in (env / "log").read_text()) == (vm == "vbox")
+        # Its own session only, by the tool's process id: another call may be copying its own answer.
+        assert (f"closed [{pid}] VBoxManage Guest Control *- copyfrom" in (env / "log").read_text()) == (vm == "vbox")
         assert (await ok(c, "run_command", vm=vm, command="echo again"))["stdout"].strip() == "again"
     assert not os.listdir(env / "guest") and not os.listdir(env / "tmp")
 
@@ -328,10 +393,12 @@ async def test_an_answer_that_never_ends_is_cut_off(tmp_path, monkeypatch):
     monkeypatch.setenv("T", TOKEN)
     http = serve(ThreadingHTTPServer(("127.0.0.1", 0), type("EndlessHttp", (Http,), {"endless": True})))
     tcp = serve(TcpStream(("127.0.0.1", 0), type("EndlessStream", (Stream,), {"endless": True})))
+    hollow = serve(TcpStream(("127.0.0.1", 0), type("EmptyStream", (Stream,), {"endless": True, "empty": True})))
     text = "[server]\nmax_file_bytes = 200000\n"
     for name, channel in (
         ("http", f'type = "network"\nurl = "http://127.0.0.1:{http.server_port}"'),
         ("stream", f'type = "pipe"\nendpoint = "tcp:127.0.0.1:{tcp.server_address[1]}"'),
+        ("hollow", f'type = "pipe"\nendpoint = "tcp:127.0.0.1:{hollow.server_address[1]}"'),
     ):
         text += f'[vms.{name}]\nplatform = "kvm"\nguest_os = "linux"\ntoken_env = "T"\n[vms.{name}.channel]\n{channel}\n'
     (tmp_path / "vms.toml").write_text(text)
@@ -343,8 +410,14 @@ async def test_an_answer_that_never_ends_is_cut_off(tmp_path, monkeypatch):
                 assert "max_file_bytes limit of 200000" in await asyncio.wait_for(fails(c, "pull_file", vm=vm, path="/any"), 20)
                 assert (await ok(c, "run_command", vm=vm, command="echo again"))["stdout"].strip() == "again"
                 assert 200_000 < SENT[vm] < 8_000_000  # it was stopped near the limit, not much later
+            # Frames that carry nothing never reach a size limit, so they are refused themselves.
+            await ok(c, "open_vm", vm="hollow")
+            SENT["stream"] = 0
+            await asyncio.wait_for(fails(c, "pull_file", vm="hollow", path="/any"), 20)
+            assert SENT["stream"] < 10
+            assert (await ok(c, "run_command", vm="hollow", command="echo again"))["stdout"].strip() == "again"
     finally:
-        for s in (http, tcp):
+        for s in (http, tcp, hollow):
             s.shutdown()
             s.server_close()
 
@@ -569,7 +642,9 @@ async def test_hyperv_scripts_with_mocked_cmdlets(env, monkeypatch):
         assert (env / "b").read_bytes() == BINARY
         # An answer over the limit is refused before it is copied, and deleted in the guest.
         (env / "large").write_bytes(b"x" * 3_000_000)
+        copies = (env / "log").read_text().count("copy-from-guest")
         assert "the agent's answer is over" in await fails(c, "pull_file", vm="hv", path=str(env / "large"), save_as="large")
+        assert (env / "log").read_text().count("copy-from-guest") == copies  # the script asked for the size first
         assert (await ok(c, "run_command", vm="hv", command="echo again"))["stdout"].strip() == "again"
         assert (await ok(c, "close_vm", vm="hv"))["shutdown_requested"]
     assert not os.listdir(env / "guest") and not (env / "running").exists()

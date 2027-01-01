@@ -10,6 +10,7 @@ function New-PSSession($VMName, $Credential) {
 function Remove-PSSession($s) { }
 function Copy-Item($ToSession, $FromSession, $LiteralPath, $Destination) {
   if (-not ($ToSession -or $FromSession)) { throw 'no session' }
+  if ($FromSession) { Add-Content -LiteralPath $env:FAKE_LOG -Value 'copy-from-guest' }
   Microsoft.PowerShell.Management\Copy-Item -LiteralPath $LiteralPath -Destination $Destination
 }
 function Invoke-Command($Session, $ArgumentList, $ScriptBlock) { & $ScriptBlock @ArgumentList }

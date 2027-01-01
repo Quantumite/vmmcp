@@ -8,9 +8,10 @@ commands. It starts the server with a copy of CONFIG, written beside it and dele
 max_file_bytes is 1 MiB. See docs/README.md, "The test clients".
 
 For each VM entry:
-- An answer over max_file_bytes is refused on that entry's channel, and the entry works afterwards.
-- guest_tools, Linux guest, no guest_temp_dir: the folder that requests go into lets nobody else in,
-  and no request is in /tmp.
+- An answer over max_file_bytes is refused on that entry's channel while it arrives, and the entry
+  works afterwards. This client cannot see how much arrived before the refusal.
+- guest_tools, Linux guest, no guest_temp_dir: the folder that requests go into is the guest login's
+  alone, and nothing of earlier requests is left in it.
 - network: a caller without the token gets 401 and is cut off, even if it never sends the body it
   announced. This one needs an agent newer than 0.2.0.
 """
@@ -47,6 +48,7 @@ async def call(s, tool: str, args: dict) -> tuple[bool, dict, str]:
 
 
 def limited_copy(config: Path) -> Path:
+    """The config with a 1 MiB limit, in a file that only this user can read: it may hold tokens."""
     text = config.read_text(encoding="utf-8")
     if re.search(r"(?m)^max_file_bytes\s*=", text):
         text = re.sub(r"(?m)^max_file_bytes\s*=.*$", f"max_file_bytes = {LIMIT}", text)
@@ -55,7 +57,8 @@ def limited_copy(config: Path) -> Path:
     else:
         sys.exit("CONFIG needs a [server] table")
     copy = config.with_name(f".{config.stem}-security-{os.getpid()}.toml")
-    copy.write_text(text, encoding="utf-8")
+    with os.fdopen(os.open(copy, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
+        f.write(text)
     return copy
 
 
@@ -75,7 +78,8 @@ async def answer_limit(s, vm: str, windows: bool, size: int) -> None:
         return
     started = time.monotonic()
     ok, _, text = await call(s, "pull_file", {"vm": vm, "path": path, "save_as": f"vmmcp-security-{vm}.bin"})
-    report(vm, f"a {size >> 20} MiB answer is refused at the 1 MiB limit", not ok and " over " in text, text, started)
+    # These words come from the check made while the answer arrives, not from the older one made after it.
+    report(vm, f"a {size >> 20} MiB answer is refused at the 1 MiB limit", not ok and "the agent's answer is over" in text, text, started)
     started = time.monotonic()
     ok, data, text = await call(s, "run_command", {"vm": vm, "command": remove})
     report(vm, "the channel works afterwards, and the file is deleted", ok and data.get("exit_code") == 0, text, started)
@@ -84,21 +88,18 @@ async def answer_limit(s, vm: str, windows: bool, size: int) -> None:
 PRIVATE = r"""
 d=%s; me=$(id -un)
 [ "$(stat -c %%a:%%U "$d")" = "700:$me" ] || { echo "wrong mode or owner: $(stat -c %%a:%%U "$d" 2>&1)"; exit 1; }
-n=$(ls /tmp | grep -c '^vmmcp-[0-9a-f]\{24\}')
-[ "$n" = 0 ] || { echo "$n request files in /tmp"; exit 1; }
+n=$(ls "$d" | wc -l)
+[ "$n" = 0 ] || { echo "$n files of earlier requests are left in $d"; exit 1; }
 if [ "$(id -u)" = 0 ] && command -v runuser >/dev/null && runuser -u nobody -- ls "$d" >/dev/null 2>&1; then
   echo "user nobody can list it"; exit 1
 fi
-echo "private: $d is 700 $me"
+echo "private: $d is 700 $me, on $(df --output=fstype "$d" | tail -1)"
 """
 
 
 async def private_folder(s, vm: str, entry: dict) -> None:
-    if entry["platform"] in ("kvm", "proxmox"):
-        folder = "/run/vmmcp"
-    else:
-        user = entry["channel"]["username"]
-        folder = "/root/.vmmcp" if user == "root" else f"/home/{user}/.vmmcp"
+    user = "root" if entry["platform"] in ("kvm", "proxmox") else entry["channel"]["username"]
+    folder = "/root/.vmmcp" if user == "root" else f"/home/{user}/.vmmcp"
     started = time.monotonic()
     ok, data, text = await call(s, "run_command", {"vm": vm, "command": PRIVATE % folder})
     report(vm, "requests go into a folder nobody else can enter", ok and data.get("exit_code") == 0, data.get("stdout", text).strip(), started)

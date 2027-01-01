@@ -84,7 +84,8 @@ def vbox(a):
     else:
         verb, a = a[2], a[3:]
         if verb == "closesession":  # needs no guest login
-            assert a == ["--session-name", "*- copyfrom"]
+            assert a[0] == "--session-name" and len(a) == 2
+            log(f"closed {a[1]}")
             return
         assert a[0] == "--username" and a[2] == "--passwordfile"
         assert Path(a[3]).read_text() == "guest-pw" and not Path(a[3]).stat().st_mode & 0o077

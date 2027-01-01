@@ -88,13 +88,16 @@ def _read_answer(path: Path, limit: int | None) -> bytes:
 
 
 # A guest tools request is a file in the guest for a moment, and it holds the token. On a Linux guest
-# it therefore goes into a folder that other users of the guest cannot enter:
-# - The QEMU guest agent (KVM, Proxmox) runs as root and gives every file it creates mode 0666,
-#   whatever the umask: /run/vmmcp, which only root can create. /run is emptied at every start.
-# - VMware Tools and Guest Additions act as the guest login, with its umask: a folder in its home.
-# Neither folder's parent can be written by other users, so nobody can put their own folder there
+# it therefore goes into a folder that other users of the guest cannot enter: .vmmcp in the home
+# folder of the account that the guest tools act as, which this server makes with mode 700.
+# - The QEMU guest agent (KVM, Proxmox) runs as root, and gives every file it creates mode 0666
+#   whatever the umask.
+# - VMware Tools and Guest Additions act as the guest login, with its umask.
+# A home folder's parent cannot be written by other users, so nobody can put their own folder there
 # first, and _first_write can make the folder only when a write finds it missing.
-PRIVATE_DIR = "/run/vmmcp"  # noqa: S108 - a folder in the guest
+# Not /run for root: it is a RAM disk of a tenth of the guest's memory (197 MiB in a 2 GiB Ubuntu
+# 24.04 guest), and a request or an answer can be as large as the largest file.
+PRIVATE_DIR = "/root/.vmmcp"
 HOME_DIR = "/home/{}/.vmmcp"
 
 
@@ -111,14 +114,16 @@ def _private_dir(vm: Vm) -> str | None:
                 f"cannot tell the home folder of the guest login of {vm.name}. "
                 "Set guest_temp_dir to a folder in the guest that only this login can read"
             )
-        return "/root/.vmmcp" if user == "root" else HOME_DIR.format(user)
+        return PRIVATE_DIR if user == "root" else HOME_DIR.format(user)
     return None
 
 
 def _guest_path(vm: Vm, name: str) -> str:
     windows = vm.guest_os == "windows"
-    default = r"C:\Windows\Temp" if windows else _private_dir(vm) or "/tmp"  # noqa: S108 - a folder in the guest
-    return (vm.channel.guest_temp_dir or default).rstrip("\\/") + ("\\" if windows else "/") + name
+    folder = vm.channel.guest_temp_dir or (r"C:\Windows\Temp" if windows else _private_dir(vm))
+    if not folder:  # never a folder that every user of the guest shares
+        raise VmError(f"{vm.name} has no folder for guest tools requests. Set guest_temp_dir to one that only the guest login can read")
+    return folder.rstrip("\\/") + ("\\" if windows else "/") + name
 
 
 async def _first_write(vm: Vm, write, run) -> None:
@@ -298,34 +303,38 @@ class VirtualBoxTools(_CopyRunDelete):
     so a file that is already gone is an error, which delete's caller ignores.
     """
 
-    async def _vbox(self, work: Path, timeout: float, verb: str, *args: str) -> None:
+    async def _vbox(self, work: Path, timeout: float, verb: str, *args: str, started=None) -> None:
         pw = work / "pw"
         if not pw.exists():
             pw.touch(0o600)
             pw.write_text(self.vm.channel.password)
         argv = [locate.tool(self.cfg, "vboxmanage"), "guestcontrol", self.vm.ref, verb]
         argv += ["--username", self.vm.channel.username, "--passwordfile", str(pw), *args]
-        await procs.run(argv, timeout=timeout, secrets=self.vm.secrets)
+        await procs.run(argv, timeout=timeout, secrets=self.vm.secrets, started=started)
 
     async def copy_in(self, work, name):
         await self._vbox(work, 300, "copyto", str(work / name), _guest_path(self.vm, name))
 
     async def copy_out(self, work, name):
+        pids: list[int] = []
         try:
-            await self._vbox(work, 300, "copyfrom", _guest_path(self.vm, name), str(work / name))
+            await self._vbox(work, 300, "copyfrom", _guest_path(self.vm, name), str(work / name), started=pids.append)
         except BaseException:  # stopped for its size, timed out or failed
-            await self._end_copy(work / name)
+            await self._end_copy(pids, work / name)
             raise
 
-    async def _end_copy(self, partial: Path) -> None:
+    async def _end_copy(self, pids: list[int], partial: Path) -> None:
         """The VM's own process writes the file, and goes on after VBoxManage is killed (measured with
         7.2: all 900 MiB arrived). Closing the guest session stops it. VBoxManage names its sessions
-        "[PID] VBoxManage Guest Control [VM] - copyfrom"; no guest login is needed to close one."""
-        argv = [locate.tool(self.cfg, "vboxmanage"), "guestcontrol", self.vm.ref, "closesession", "--session-name", "*- copyfrom"]
-        try:
-            await procs.run(argv, timeout=30)
-        except VmError:
-            pass  # no session is left: VBoxManage ended by itself
+        "[PID] VBoxManage Guest Control [VM] - copyfrom"; no guest login is needed to close one. Only
+        this copy's session: another call to the same VM may be copying its own answer."""
+        for pid in pids:
+            name = f"[{pid}] VBoxManage Guest Control *- copyfrom"
+            argv = [locate.tool(self.cfg, "vboxmanage"), "guestcontrol", self.vm.ref, "closesession", "--session-name", name]
+            try:
+                await procs.run(argv, timeout=30)
+            except VmError:
+                pass  # no session is left: VBoxManage ended by itself
         for _ in range(50):  # Windows refuses to delete the file until the VM's process lets go of it
             if _removed(partial):
                 return
@@ -381,11 +390,14 @@ class ProxmoxTools:
             if code:
                 raise VmError(f"vm-agent oneshot exited with {code} in the guest")
             answer = await self.api.call("GET", "agent/file-read", params={"file": g_resp})
+            got = answer.get("content") if isinstance(answer, dict) else None
+            if not isinstance(got, str):
+                raise VmError("the Proxmox API gave no content for the agent's answer")
             if answer.get("truncated"):
                 raise VmError("the answer is over the 16 MiB that Proxmox guest tools can return; use the network channel")
-            if limit is not None and len(answer["content"]) > limit:
+            if limit is not None and len(got) > limit:
                 raise AnswerTooLarge(limit)
-            return answer["content"].encode()
+            return got.encode()
         finally:
             try:
                 await self._shell(f"del /q {g_req}* {g_resp}*" if windows else f"rm -f {g_req}* {g_resp}*")
@@ -438,6 +450,9 @@ def parse_http_response(raw: bytes) -> tuple[int, list[tuple[str, str]], bytes]:
         body = r.read()
     except (http.client.HTTPException, ValueError, OSError):
         raise VmError("the agent's answer through guest tools was damaged or incomplete") from None
+    # The agent never compresses. httpx would unpack a body that claims to be compressed, to any size.
+    if r.getheader("content-encoding", "identity").strip().lower() != "identity":
+        raise VmError("the agent compressed its answer, which the protocol does not allow")
     # The body is already de-chunked, so drop headers that describe its transfer.
     return r.status, [(k, v) for k, v in r.getheaders() if k.lower() not in ("transfer-encoding", "content-length")], body
 
@@ -455,7 +470,9 @@ class OneshotTransport(httpx.AsyncBaseTransport):
         raw = request.method.encode() + b" " + request.url.raw_path + b" HTTP/1.1\r\n"
         raw += b"".join(k + b": " + v + b"\r\n" for k, v in headers) + b"\r\n" + body
         name = f"vmmcp-{rnd.token_hex(12)}"
-        with tempfile.TemporaryDirectory(prefix="vmmcp-") as tmp:  # mode 0700
+        # Mode 0700. A file that a platform's process still holds open on Windows must not turn the
+        # real error into a bare one: the rest is deleted, the password file first of all.
+        with tempfile.TemporaryDirectory(prefix="vmmcp-", ignore_cleanup_errors=True) as tmp:
             work = Path(tmp)
             (work / f"{name}.req").write_bytes(base64.b64encode(raw) if self.tools.base64 else raw)
             timeout = request.extensions.get("timeout", {}).get("read") or 60

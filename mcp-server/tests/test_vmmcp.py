@@ -239,30 +239,88 @@ async def test_an_answer_over_the_limit_is_refused_on_every_channel(env, vm):
     assert not os.listdir(env / "guest") and not os.listdir(env / "share") and not os.listdir(env / "tmp")
 
 
-@pytest.mark.skipif(WINDOWS, reason="the imitated guest runs /bin/sh")
-@pytest.mark.parametrize("vm", ["kvm", "proxmox"])
-async def test_qemu_guest_agent_requests_go_into_a_private_folder(env, vm, monkeypatch):
-    """The QEMU guest agent makes files that every user of the guest can read, and a request holds the token."""
+@pytest.mark.skipif(WINDOWS, reason="the imitated guest runs /bin/mkdir")
+@pytest.mark.parametrize("vm", ["kvm", "proxmox", "vmware", "vbox"])
+async def test_guest_tools_requests_go_into_a_private_folder(env, vm, monkeypatch):
+    """A request holds the token, and a guest may have other users. The QEMU guest agent makes files
+    that all of them can read; VMware and VirtualBox use the login's umask."""
     from vmmcp import channels
 
-    private = env / "run" / "vmmcp"
-    (env / "run").mkdir()
-    monkeypatch.setattr(channels, "PRIVATE_DIR", str(private))
+    private = env / "run" / "vmmcp" if vm in ("kvm", "proxmox") else env / "home" / "guest" / ".vmmcp"
+    private.parent.mkdir(parents=True)
+    monkeypatch.setattr(channels, "PRIVATE_DIR", str(env / "run" / "vmmcp"))
+    monkeypatch.setattr(channels, "HOME_DIR", str(env / "home" / "{}" / ".vmmcp"))
     (env / "vms.toml").write_text((env / "vms.toml").read_text().replace(f'guest_temp_dir = "{env}/guest"', ""))
     async with Client(build(config.load(env / "vms.toml"))) as c:
         await ok(c, "open_vm", vm=vm)  # the first request finds no folder, makes it and goes again
         assert private.stat().st_mode & 0o777 == 0o700
         assert (await ok(c, "run_command", vm=vm, command="echo one"))["stdout"].strip() == "one"
-        shutil.rmtree(private)  # the guest restarted: /run is empty again
+        shutil.rmtree(private)  # the guest restarted, or someone tidied up
         assert (await ok(c, "run_command", vm=vm, command="echo two"))["stdout"].strip() == "two"
         await ok(c, "put_file", vm=vm, path=str(env / "big"), content_base64=base64.b64encode(os.urandom(200_000)).decode())
     assert not os.listdir(private) and not os.listdir(env / "guest") and not os.listdir(env / "tmp")
     # Where the folder cannot be made, the request is refused: it never falls back to a shared folder.
     shutil.rmtree(private)
-    (env / "run").rmdir()
-    (env / "run").write_text("not a folder")
+    private.parent.rmdir()
+    private.parent.write_text("not a folder")
     async with Client(build(config.load(env / "vms.toml"))) as c:
         assert "guest_temp_dir" in await fails(c, "open_vm", vm=vm)
+
+
+def test_a_guest_login_without_a_plain_home_needs_guest_temp_dir(env):
+    from vmmcp import channels
+
+    cfg = config.load(env / "vms.toml")
+    vm = cfg.vms["vmware"]
+    plain = dataclasses.replace(vm, guest_os="linux", channel=dataclasses.replace(vm.channel, guest_temp_dir=""))
+    assert channels._guest_path(plain, "x") == "/home/guest/.vmmcp/x"
+    root = dataclasses.replace(plain, channel=dataclasses.replace(plain.channel, username="root"))
+    assert channels._guest_path(root, "x") == "/root/.vmmcp/x"
+    odd = dataclasses.replace(plain, channel=dataclasses.replace(plain.channel, username="CORP\\me"))
+    with pytest.raises(VmError, match="guest_temp_dir"):
+        channels._guest_path(odd, "x")
+    own = dataclasses.replace(odd, channel=dataclasses.replace(odd.channel, guest_temp_dir="/srv/private/"))
+    assert channels._guest_path(own, "x") == "/srv/private/x"  # the config's own folder wins, whatever the login
+
+
+async def test_a_copy_is_measured_while_the_tool_still_has_the_file_open(tmp_path):
+    """On every host OS: a Windows folder listing says 0 bytes for a file until its writer closes it."""
+    from vmmcp import channels
+    from vmmcp.errors import AnswerTooLarge
+
+    writer = "import sys, time\nf = open(sys.argv[1], 'wb', buffering=0)\nwhile True:\n    f.write(b'x' * 65536)\n    time.sleep(0.01)"
+    copy = procs.run([sys.executable, "-c", writer, str(tmp_path / "answer")], timeout=60)
+    with pytest.raises(AnswerTooLarge):
+        await asyncio.wait_for(channels._copy_out(copy, tmp_path, 1_000_000), 30)
+    size = (tmp_path / "answer").stat().st_size
+    await asyncio.sleep(0.5)
+    assert (tmp_path / "answer").stat().st_size == size  # the tool was killed
+    (tmp_path / "answer").unlink()  # and on Windows nothing holds the file any more
+    # A copy within the limit, and one with no limit, are left alone.
+    small = "import sys\nopen(sys.argv[1], 'wb').write(b'x' * 1000)"
+    for limit in (1_000_000, None):
+        await channels._copy_out(procs.run([sys.executable, "-c", small, str(tmp_path / "answer")], timeout=60), tmp_path, limit)
+        assert (tmp_path / "answer").stat().st_size == 1000
+
+
+@pytest.mark.skipif(WINDOWS, reason="the imitated tools are shell scripts")
+@pytest.mark.parametrize("vm", ["vmware", "vbox"])
+async def test_a_copy_from_the_guest_that_never_ends_is_stopped(env, vm, monkeypatch):
+    """These tools tell a file's size only by sending all of it, so the server watches the copy arrive."""
+    (env / "vms.toml").write_text((env / "vms.toml").read_text().replace("[server]", "[server]\nmax_file_bytes = 200000"))
+    (env / "some").write_bytes(b"x")
+    async with Client(build(config.load(env / "vms.toml"))) as c:
+        await ok(c, "open_vm", vm=vm)
+        monkeypatch.setenv("FAKE_ENDLESS_COPY", "1")
+        assert "the agent's answer is over" in await asyncio.wait_for(fails(c, "pull_file", vm=vm, path=str(env / "some"), save_as="some"), 20)
+        monkeypatch.delenv("FAKE_ENDLESS_COPY")
+        pid = int((env / "log").read_text().split("endless-copy pid ")[1].split()[0])
+        with pytest.raises(ProcessLookupError):  # the tool was killed, not left to fill the disk
+            os.kill(pid, 0)
+        # VirtualBox writes the file in the VM's own process: only closing the guest session stops that.
+        assert ("closesession" in (env / "log").read_text()) == (vm == "vbox")
+        assert (await ok(c, "run_command", vm=vm, command="echo again"))["stdout"].strip() == "again"
+    assert not os.listdir(env / "guest") and not os.listdir(env / "tmp")
 
 
 async def test_an_answer_that_never_ends_is_cut_off(tmp_path, monkeypatch):
@@ -493,7 +551,7 @@ async def test_hyperv_scripts_with_mocked_cmdlets(env, monkeypatch):
         "os.execv(os.environ['PWSH'], ['pwsh', *sys.argv[1:4], mocks + sys.argv[4]])\n"
     )
     ps = script(env / "powershell", mock)
-    text = (env / "vms.toml").read_text().replace("[server]", f'[server]\npowershell = "{ps}"')
+    text = (env / "vms.toml").read_text().replace("[server]", f'[server]\nmax_file_bytes = 2000000\npowershell = "{ps}"')
     text += (
         '[vms.hv]\nplatform = "hyperv"\nguest_os = "windows"\ntoken_env = "T"\nref = "Dev \'Box\' $x"\n'
         'start_on_open = true\non_close = "shutdown"\n[vms.hv.channel]\ntype = "guest_tools"\nusername = "guest"\n'
@@ -509,6 +567,10 @@ async def test_hyperv_scripts_with_mocked_cmdlets(env, monkeypatch):
         assert (await ok(c, "run_command", vm="hv", command="echo hi; exit 4"))["exit_code"] == 4
         await ok(c, "put_file", vm="hv", path=str(env / "b"), content_base64=base64.b64encode(BINARY).decode())
         assert (env / "b").read_bytes() == BINARY
+        # An answer over the limit is refused before it is copied, and deleted in the guest.
+        (env / "large").write_bytes(b"x" * 3_000_000)
+        assert "the agent's answer is over" in await fails(c, "pull_file", vm="hv", path=str(env / "large"), save_as="large")
+        assert (await ok(c, "run_command", vm="hv", command="echo again"))["stdout"].strip() == "again"
         assert (await ok(c, "close_vm", vm="hv"))["shutdown_requested"]
     assert not os.listdir(env / "guest") and not (env / "running").exists()
 

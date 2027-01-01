@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -24,6 +25,16 @@ def log(line):
     if LOG:
         with open(LOG, "a") as f:
             f.write(line + "\n")
+
+
+def endless(path):
+    """A guest that sends a file without end. Only being killed stops this."""
+    log(f"endless-copy pid {os.getpid()}")
+    with open(path, "wb") as f:
+        while True:
+            f.write(b"x" * 65536)
+            f.flush()
+            time.sleep(0.01)
 
 
 def vmrun(a):
@@ -46,6 +57,8 @@ def vmrun(a):
         assert rest == ["/vms/dev.vmx", "soft"]
         STATE.unlink()
     elif verb in ("copyFileFromHostToGuest", "copyFileFromGuestToHost"):
+        if verb == "copyFileFromGuestToHost" and os.environ.get("FAKE_ENDLESS_COPY"):
+            endless(rest[2])
         shutil.copyfile(rest[1], rest[2])
     elif verb == "runProgramInGuest":
         return subprocess.run(rest[1:]).returncode
@@ -70,11 +83,16 @@ def vbox(a):
         STATE.unlink()
     else:
         verb, a = a[2], a[3:]
+        if verb == "closesession":  # needs no guest login
+            assert a == ["--session-name", "*- copyfrom"]
+            return
         assert a[0] == "--username" and a[2] == "--passwordfile"
         assert Path(a[3]).read_text() == "guest-pw" and not Path(a[3]).stat().st_mode & 0o077
         a = a[4:]
         if verb in ("copyto", "copyfrom"):  # SOURCE DESTINATION, both files, as VirtualBox 7.2 needs
             assert len(a) == 2 and not Path(a[1]).is_dir()
+            if verb == "copyfrom" and os.environ.get("FAKE_ENDLESS_COPY"):
+                endless(a[1])
             shutil.copy(a[0], a[1])
         elif verb == "run":
             return subprocess.run(a[a.index("--") + 1 :]).returncode
@@ -159,8 +177,6 @@ class Proxmox(BaseHTTPRequestHandler):
         if call == "agent/file-write":
             if len(form["content"][0]) > 60 * 1024:
                 return self._reply(400, None)
-            if not Path(form["file"][0]).parent.exists():
-                return self._reply(500, None)
             Path(form["file"][0]).write_text(form["content"][0])
             return self._reply(200, None)
         if call == "agent/file-read":
@@ -173,7 +189,13 @@ class Proxmox(BaseHTTPRequestHandler):
             return self._reply(200, {"exited": 1, "exitcode": cls.results[int(query["pid"][0])]})
         self._reply(404, None)
 
-    do_GET = do_POST = _do
+    def _safe(self):
+        try:
+            self._do()
+        except FileNotFoundError:  # the real API answers 500 when the guest agent cannot open the file
+            self._reply(500, None)
+
+    do_GET = do_POST = _safe
 
     def _reply(self, status, data):
         body = json.dumps({"data": data}).encode()

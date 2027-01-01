@@ -24,7 +24,8 @@ it first, then both sides. Paths and commands below are relative to this folder.
   scripts through the environment or stdin, never by building script text.
 - Raise `VmError` for failures the LLM should read. Anything else reaches it as a bare "Error executing tool".
 - The guest is not trusted: see `_read_plain` for the shared folder, and `MAX_ANSWER` for how much
-  of an agent's answer is read. A guest tools request holds the token: see `PRIVATE_DIR`.
+  of an agent's answer is read, and `_copy_out` for one that guest tools copy. A guest tools request
+  holds the token: see `_private_dir`.
 - Never assume that the guest has the host's OS or processor.
 - Run a platform's tool through `locate.tool`, never by a bare name: MCP clients may drop PATH.
 - Temporary files are always deleted, on failure too.
@@ -50,7 +51,7 @@ For the last one, first run `tests/e2e/build_guest.sh DIR` and `tests/e2e/build_
 minutes without KVM, so run it only after changing `frames.py` or the agent's stream code.
 
 On Windows the unit tests run a smaller set, plus a named pipe test that runs only there. They pass on
-Windows 11 with Python 3.14 (21 passed, 10 skipped). CI runs them on Linux and Windows for every push and
+Windows 11 with Python 3.14 (36 passed, 16 skipped). CI runs them on Linux and Windows for every push and
 pull request (`../.github/workflows/ci.yml`), along with the hooks, ty, the agent's tests and linters,
 the real-agent tier and the Hyper-V scripts.
 
@@ -59,12 +60,17 @@ the real-agent tier and the Hyper-V scripts.
 Hyper-V is tested with real Linux and Windows guests: `../docs/hyperv.md` has the setup, results and what
 is still open. The MCP clients used for every platform are in `tests/e2e/` (see `../docs/README.md`). Hyper-V's lessons apply to the others:
 MCP clients may start the server with a short environment, and a Windows guest's COM port needs the
-agent's large input buffer.
+agent's large input buffer. `tests/e2e/security.py` and `stream_rules.py` check the limits that protect
+the token and the host on real guests, and `../vm-agent/install_guest_test.ps1` the Windows installer.
 
 VirtualBox is tested with real Linux and Windows guests: `../docs/virtualbox.md`, and
 `tests/e2e/virtualbox/`. Its COM port pauses for seconds, which is why the stream limits are long; 7.2
 needed changes to the copy and `rm` arguments of `guestcontrol`; and Windows Server ignores the ACPI
-power button at the logon screen, so `shutdown` goes through Guest Additions first.
+power button at the logon screen, so `shutdown` goes through Guest Additions first. A `copyfrom` goes
+on in the VM's process after `VBoxManage` is killed: close the guest session (`_end_copy`).
+
+On a Windows host, a folder listing (`os.scandir`) says 0 bytes for a file that a tool still has open:
+ask for the file itself (`_folder_size`).
 
 VMware Workstation is tested with real Linux and Windows guests: `../docs/vmware.md`, and
 `tests/e2e/vmware/`. Nothing needed changing; `vmrun stop soft` goes through VMware Tools, so Windows

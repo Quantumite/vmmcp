@@ -111,6 +111,7 @@ def no_token(vm: str, channel: dict) -> None:
         sock = socket.create_connection((url.hostname, url.port), timeout=10)
         if url.scheme == "https":
             context = ssl.create_default_context(cafile=channel.get("ca_file"))
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
             context.check_hostname = False  # the agent's certificate names "vm-agent"; the chain is still checked
             sock = context.wrap_socket(sock, server_hostname="vm-agent")
         sock.sendall(b"PUT /files?path=/tmp/x HTTP/1.1\r\nHost: vm\r\nAuthorization: Bearer not-the-token\r\nContent-Length: 1000\r\n\r\n")

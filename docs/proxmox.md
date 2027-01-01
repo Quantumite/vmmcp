@@ -237,7 +237,9 @@ qm guest exec 102 --timeout 600 -- powershell -NoProfile -ExecutionPolicy Bypass
 | `guest_tools` requests are in `/root/.vmmcp`, mode 700, root's; user `nobody` cannot list it; nothing of earlier requests is left in it | pass | does not apply |
 | No token, over HTTPS, with a body announced and never sent: 401, and the agent closes the connection after 2 s | pass | pass |
 | A frame with a bad token on the serial port gets 401, and the command that was running finishes with exit code 0 | pass | pass |
-| vsock: a 33rd connection is refused; 32 silent ones are closed after 10 s; a bad token does not keep one; the right token does | pass | not tried |
+| vsock: the host gets in past 32 silent connections (0.2 s) and the oldest gives way; the others are closed after 10 s; a bad token does not keep one; with 32 that sent the token, one more is refused and none is closed | pass | not tried |
+| A two-day-old request and answer left in the request folder are deleted by the next `guest_tools` request; newer ones and other files stay | pass | pass |
+| A 3 MB `guest_tools` put cancelled part-way leaves nothing in the request folder | pass | not tried |
 | `install_guest_test.ps1`: 12 checks, as SYSTEM, Windows PowerShell 5.1 | does not apply | pass |
 
 For the vsock row the guest got a vsock device for the test (`qm set 101 --args '-device

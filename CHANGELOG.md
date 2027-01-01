@@ -40,6 +40,12 @@ Upgrade the agents as well as the server for these, and run `install.ps1` again 
   the file, so the server closes that copy's guest session as well. An answer that the agent
   compressed is refused, since unpacking it had no limit; so is a stream answer made of empty
   frames, which never reached the limit (`protocol/PROTOCOL.md` now forbids them).
+- Server: when the MCP client cancels a call, the request is still deleted in the guest, and a
+  VirtualBox copy is still stopped. The cancel used to stop that cleanup too, so a guest tools
+  request, which holds the token, could stay in the guest. On Hyper-V the same now happens after a
+  timeout.
+- Agent: `oneshot` deletes request and answer files that are more than a day old from the folder it
+  works in. A host that gave up never fetched its answer, which the agent could still write later.
 - Server: what a platform's tool prints is read up to 64 MiB, and the tool is then stopped.
   `VBoxManage guestcontrol run` passes on what a program in the guest prints, without end if the
   guest wants. An answer of the QEMU guest agent that is not what the server expects is now an
@@ -54,14 +60,16 @@ Upgrade the agents as well as the server for these, and run `install.ps1` again 
   nothing that was added to the list earlier stays.
 - Agent: a frame with a bad token no longer ends the request in progress on a serial port, pipe or
   vsock. The token is checked first and nothing else changes (`protocol/PROTOCOL.md`, rule 3).
-- Agent: a vsock connection that sends no request with the right token within 10 seconds is closed.
-  32 silent connections, which any user of the host could open, used to keep the real host out.
+- Agent: a vsock connection that sends no request with the right token within 10 seconds is closed,
+  and when all 32 are open, the one that has waited longest without the token gives way to a new
+  one. 32 silent connections, which any user of the host could open, used to keep the real host out.
 - Agent: a request without the token gets its 401 at once and the connection is closed, also when it
   announced a body and never sent one.
 - Releases: the package check (twine) runs from `uv.lock` in a job of its own, setuptools and uv are
   pinned, and the job that signs the attestations runs nothing but the signing. The signing and
   release jobs take the built files by the ids that the build jobs got, so a later job cannot put
-  other files in their place under the same name.
+  other files in their place under the same name. A tag is released only if CI passed for its
+  commit as the head of `main`: the release's own jobs test less than CI does.
 
 ### Fixed
 

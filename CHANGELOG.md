@@ -7,6 +7,27 @@ config file.
 
 ## [Unreleased]
 
+## [0.2.0] - 2027-01-01
+
+Hyper-V, VirtualBox and VMware Workstation are now tested with real Linux and Windows guests, and the
+server finds their tools by itself. **Upgrade the server and every agent together**: the stream limits
+changed on both sides, and Windows agents need `install.ps1` run again for the token fix below.
+
+### Added
+
+- Windows: the desktop helper, with `install.ps1 -Desktop`. `run_command` with `session: "desktop"`
+  runs a command as the signed-in user, on their screen; `detach` keeps a program open and returns a
+  handle; `list_desktop` and `close_program` show and close those programs. It is off unless
+  installed, because whoever holds the token can then act as any user who signs in.
+- The agent logs a warning when it drops a damaged or incomplete frame.
+- [docs/vmware.md](docs/vmware.md): setting up VMware Workstation with a Linux and a Windows guest,
+  and what was tested. It passed over every channel with no changes. VMware moves from experimental
+  to tested.
+- [docs/virtualbox.md](docs/virtualbox.md): setting up VirtualBox with a Linux and a Windows guest,
+  and what was tested. VirtualBox moves from experimental to tested.
+- [docs/hyperv.md](docs/hyperv.md): setting up Hyper-V with a Linux and a Windows guest, and what was
+  tested. Hyper-V moves from experimental to tested.
+
 ### Changed
 
 - Streams (serial ports, pipes, vsock) wait longer before giving up: 15 seconds of silence inside a
@@ -33,24 +54,11 @@ config file.
   overflowed. The agent now asks for a 1 MiB buffer.
 - A COM-port pipe that only administrators may open now says so, instead of "Is the VM running?", and a
   Hyper-V permission error says how to get the rights.
-
 - Windows agent: every service running as LocalService could read the agent's token, also when the
   agent ran as LocalSystem, and so act as SYSTEM through it. The service now has its own SID
   (`NT SERVICE\vm-agent`), and only that may read its folder. Run `install.ps1` again to upgrade.
 - Windows agent: a command that timed out because it waited on a dialog nobody could see now says so,
   with `open_windows`: each window's program, title, text and buttons.
-
-### Added
-
-- Windows: the desktop helper, with `install.ps1 -Desktop`. `run_command` with `session: "desktop"`
-  runs a command as the signed-in user, on their screen; `detach` keeps a program open and returns a
-  handle; `list_desktop` and `close_program` show and close those programs. It is off unless
-  installed, because whoever holds the token can then act as any user who signs in.
-- The agent logs a warning when it drops a damaged or incomplete frame.
-- [docs/vmware.md](docs/vmware.md): setting up VMware Workstation with a Linux and a Windows guest,
-  and what was tested. It passed over every channel with no changes. VMware moves from experimental to tested.
-- [docs/hyperv.md](docs/hyperv.md): setting up Hyper-V with a Linux and a Windows guest, and what was
-  tested. Hyper-V moves from experimental to tested.
 
 ## [0.1.0] - 2026-12-31
 
@@ -72,5 +80,6 @@ The first release.
 - Releases with ready-made agent binaries, checksums and build provenance attestations, and the server
   on PyPI.
 
-[Unreleased]: https://github.com/Quantumite/vmmcp/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/Quantumite/vmmcp/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/Quantumite/vmmcp/releases/tag/v0.2.0
 [0.1.0]: https://github.com/Quantumite/vmmcp/releases/tag/v0.1.0

@@ -83,6 +83,12 @@ Proxmox VE is tested with real Linux and Windows guests, with the server on anot
 the node (also over SSH): `../docs/proxmox.md`, and `tests/e2e/proxmox/`. Nothing needed changing. The
 smallest API role is in that doc. The serial sockets are root's, on the node. A nested Windows guest needs UEFI and the no-prompt boot image.
 
+`../docs/testing.md` sorts everything into tested, expected and never tried. Keep it true: move a line
+there when you run something, and say what was not run again after a change.
+
+Slow serial lines: `tests/e2e/slow_serial.py` simulates one in front of a real agent. Give parallel runs
+different speeds or agents, and repeat it after a change to `frames.py` or the agent's `stream.go`.
+
 Embedded devices (MIPS, ARMv5, OpenWrt) are tested in QEMU only: `../docs/embedded.md`, and
 `tests/e2e/openwrt/run.sh`, which needs no root. `../vm-agent/test-arch.sh` runs the agent's tests on
 each processor, with QEMU 8: 6.2 crashes Go programs. Name a processor without a floating point unit,

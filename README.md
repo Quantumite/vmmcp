@@ -109,10 +109,11 @@ tell me what fails."*
 
 Each guide has the setup, what passed and what was found; [docs/README.md](docs/README.md) lists them,
 with one table of speeds. The agent runs on Linux (x86-64, ARM64, 32-bit ARM, x86, RISC-V, MIPS) and
-Windows (x86-64, ARM64). The server runs on Linux and Windows; macOS should work but has not been tried.
+Windows (x86-64, ARM64). The server runs on Linux and Windows.
 
-Not tried yet: VMware Fusion, Proxmox VE 8, Windows guests on KVM, Windows on ARM64 and macOS hosts. If
-you try one, please
+[docs/testing.md](docs/testing.md) sorts everything into tested, expected to work, and never tried. In the
+last two groups are VMware Fusion, Proxmox VE 8, Windows guests on KVM, macOS hosts and every real
+embedded device. If you try one, please
 [say how it went](https://github.com/Quantumite/vmmcp/issues/new?template=platform_report.yml), whether
 it worked or not.
 

@@ -18,9 +18,21 @@ config file.
 - Agent: `init -tls-names`, and `install.sh --tls-names`, make the certificate valid for more addresses
   or names, such as the one in front of a forwarded port.
 
+- [docs/testing.md](docs/testing.md): what is tested, what should work, and what nobody has tried.
+
+### Changed
+
+- Both sides fit the size of each part to the speed of a serial line, without a setting. Files over 64 KiB
+  and large command output now work from 9600 baud up; they failed below about 38400. Older versions
+  still work on the other side, but what they send themselves still fails on a slow line.
+
 ### Fixed
 
+- Agent: a file that got shorter while it was pulled over a pipe or serial port arrived short, as if it
+  were complete. The pull now fails.
 - Agent: on a machine whose clock is far behind, `init` made a certificate that had already expired.
+- Server: on a Linux Python without vsock support, such as some that uv downloads, the error for a vsock
+  endpoint said that the server was not on Linux.
 - `install.sh`: an upgrade that runs out of room no longer leaves half a binary behind.
 
 ## [0.2.1] - 2027-01-01

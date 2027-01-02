@@ -11,6 +11,9 @@ platform is the [Platforms table](../README.md#platforms) in the main README.
 | [VMware Workstation](vmware.md) | the host | network, COM-port pipe, `vmrun` |
 | [Proxmox VE](proxmox.md) | another computer, or the node (serial sockets) | network, serial socket, QEMU guest agent through the API |
 
+[embedded.md](embedded.md) is for devices without a hypervisor, such as routers. It is experimental: tested
+in emulation only.
+
 KVM/QEMU through libvirt is tested by the automated suite in `mcp-server/tests/e2e` instead: see
 `mcp-server/CLAUDE.md`, "Tests". [desktop-helper.md](desktop-helper.md) has the step-by-step evidence
 behind the Windows desktop helper.
@@ -34,9 +37,10 @@ environment vmmcp is installed in, from a checkout of this repository.
 | `mcp-server/tests/e2e/proxmox/over_ssh.py USER@NODE REMOTE-CONFIG VM` | Starts vmmcp on a Proxmox node over SSH, as an MCP client elsewhere would, and runs a few tools |
 | `mcp-server/tests/e2e/security.py CONFIG VM [VM ...]` | The limits that protect the token and the host: an answer over `max_file_bytes` is refused on the entry's channel; a Linux guest tools request is in a folder nobody else can enter; a caller without the token gets 401 and is cut off. Test guests only |
 | `mcp-server/tests/e2e/stream_rules.py ENDPOINT TOKEN_FILE` | No server: sends frames by hand to a serial socket, pipe or vsock port. A frame with a bad token must not end the command that is running; on vsock, silent connections are closed after 10 seconds |
+| `mcp-server/tests/e2e/openwrt/run.sh DIR AGENT_DIR [KIND]` | Boots OpenWrt for MIPS in QEMU, has it install the agent with `install.sh`, and runs `smoke.py` against it. Linux, no root. See [embedded.md](embedded.md#testing) |
 | `vm-agent/install_guest_test.ps1` | Run elevated inside a Windows test guest, beside `install.ps1`: the installer refuses a config folder that an ordinary user owns or that is a link, and a first install makes it for SYSTEM, Administrators and the service only |
 
-The last three are recorded in [the Proxmox guide](proxmox.md#security-checks); `security.py` also ran
+`security.py`, `stream_rules.py` and `install_guest_test.ps1` are recorded in [the Proxmox guide](proxmox.md#security-checks); `security.py` also ran
 on the VMware and VirtualBox Linux guests.
 
 ## Speed

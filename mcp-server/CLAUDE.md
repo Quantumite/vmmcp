@@ -83,6 +83,11 @@ Proxmox VE is tested with real Linux and Windows guests, with the server on anot
 the node (also over SSH): `../docs/proxmox.md`, and `tests/e2e/proxmox/`. Nothing needed changing. The
 smallest API role is in that doc. The serial sockets are root's, on the node. A nested Windows guest needs UEFI and the no-prompt boot image.
 
+Embedded devices (MIPS, ARMv5, OpenWrt) are tested in QEMU only: `../docs/embedded.md`, and
+`tests/e2e/openwrt/run.sh`, which needs no root. `../vm-agent/test-arch.sh` runs the agent's tests on
+each processor, with QEMU 8: 6.2 crashes Go programs. Name a processor without a floating point unit,
+or a wrong build passes.
+
 ## Next: ideas measured on Proxmox, not built
 
 - Proxmox `guest_tools`: send a small request as `exec` stdin (`input-data`, about 60,000 characters at

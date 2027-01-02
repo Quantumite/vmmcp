@@ -63,7 +63,7 @@ pipx install vmmcp        # or: uv tool install vmmcp
 
 ```toml
 [vms.ubuntu]
-platform = "kvm"                 # or proxmox, hyperv, vmware, virtualbox
+platform = "kvm"                 # or proxmox, hyperv, vmware, virtualbox, unmanaged
 guest_os = "linux"
 ref = "ubuntu"                   # the platform's name for the VM
 token_env = "UBUNTU_TOKEN"       # the environment variable that holds the agent's token
@@ -105,10 +105,11 @@ tell me what fails."*
 | Hyper-V | **Tested** with a Linux and a Windows guest, over every channel: [setup and results](docs/hyperv.md) |
 | VMware Workstation | **Tested** with a Linux and a Windows guest, over every channel: [setup and results](docs/vmware.md). Fusion not yet |
 | VirtualBox | **Tested** with a Linux and a Windows guest, over every channel: [setup and results](docs/virtualbox.md) |
+| Devices and other machines without a hypervisor | **Experimental.** OpenWrt on MIPS, in emulation only: [setup and results](docs/embedded.md) |
 
 Each guide has the setup, what passed and what was found; [docs/README.md](docs/README.md) lists them,
-with one table of speeds. The agent runs on Linux (x86-64, ARM64, 32-bit ARM, x86, RISC-V) and Windows
-(x86-64, ARM64). The server runs on Linux and Windows; macOS should work but has not been tried.
+with one table of speeds. The agent runs on Linux (x86-64, ARM64, 32-bit ARM, x86, RISC-V, MIPS) and
+Windows (x86-64, ARM64). The server runs on Linux and Windows; macOS should work but has not been tried.
 
 Not tried yet: VMware Fusion, Proxmox VE 8, Windows guests on KVM, Windows on ARM64 and macOS hosts. If
 you try one, please

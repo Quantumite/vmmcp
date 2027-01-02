@@ -29,10 +29,11 @@ github.com/Quantumite/vmmcp/vm-agent@latest` builds one for the machine it runs 
 
 | Guest | File |
 |---|---|
-| Linux on x86-64, ARM64, 32-bit ARM, x86, RISC-V | `vm-agent-linux-amd64`, `-arm64`, `-arm`, `-386`, `-riscv64` |
+| Linux on x86-64, ARM64, ARMv7, x86, RISC-V | `vm-agent-linux-amd64`, `-arm64`, `-arm`, `-386`, `-riscv64` |
+| Linux on MIPS, and on ARMv5 and ARMv6 (experimental) | `vm-agent-linux-mips`, `-mipsle`, `-mips64`, `-mips64le`, `-armv5`: see [`../docs/embedded.md`](../docs/embedded.md) |
 | Windows on x86-64, ARM64 | `vm-agent-windows-amd64.exe`, `vm-agent-windows-arm64.exe` |
 
-**Linux** (as root, needs systemd):
+**Linux** (as root, needs systemd; for OpenWrt see [`../docs/embedded.md`](../docs/embedded.md)):
 
 ```sh
 sh install.sh --listen 192.168.56.10:8765    # or --serial /dev/ttyS1, or both, or neither
@@ -45,7 +46,9 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -Listen 192.168.56.10:876
 # or -Serial COM2, or both, or neither
 ```
 
-With no channel option, only `oneshot` is set up and no service runs.
+With no channel option, only `oneshot` is set up and no service runs. The certificate is valid for the
+`--listen` address alone. On Linux, `--tls-names` adds other addresses or names that the host uses, such
+as the one in front of a forwarded port.
 
 The agent starts as a limited account (`vm-agent` on Linux, LocalService on Windows). Add
 `--full-control` or `-FullControl` to run it as root or LocalSystem, which the LLM needs in order to
@@ -223,6 +226,7 @@ go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0  # onc
 GOOS=linux golangci-lint run                 # and GOOS=windows; settings in .golangci.yml
 go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 ./test-arch.sh                               # the same tests on other architectures, emulated
+sh install_test.sh                           # how install.sh picks a binary; after build.sh
 ./test-vm.sh amd64 VMLINUZ                   # inside a throwaway QEMU VM, over its serial ports
 ./test-vm.sh arm64 VMLINUZ ARM64-BUSYBOX
 ```

@@ -7,6 +7,22 @@ config file.
 
 ## [Unreleased]
 
+### Added
+
+- Embedded Linux devices, experimental and tested in emulation only: [docs/embedded.md](docs/embedded.md).
+  - Agent builds for MIPS (32 and 64 bit, both byte orders) and for ARMv5 and ARMv6. None of them
+    needs a floating point unit. `vm-agent-linux-arm` is ARMv7, as before.
+  - `install.sh` works on OpenWrt, and picks the right MIPS binary by itself.
+- Server: `platform = "unmanaged"`, for a machine with no hypervisor that the server can ask, such as a
+  device or a cloud server.
+- Agent: `init -tls-names`, and `install.sh --tls-names`, make the certificate valid for more addresses
+  or names, such as the one in front of a forwarded port.
+
+### Fixed
+
+- Agent: on a machine whose clock is far behind, `init` made a certificate that had already expired.
+- `install.sh`: an upgrade that runs out of room no longer leaves half a binary behind.
+
 ## [0.2.1] - 2027-01-01
 
 Security fixes in the server, the agent and the Windows installer, and Proxmox VE is now tested with

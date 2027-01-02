@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -32,7 +33,8 @@ import (
 
 const usage = `vm-agent: run commands and move files on this machine for an authenticated host
 
-  vm-agent init  -dir DIR [-listen IP:PORT] [-serial PORT[,PORT]] [-vsock PORT] [-no-tls]
+  vm-agent init  -dir DIR [-listen IP:PORT] [-serial PORT[,PORT]] [-vsock PORT]
+                [-tls-names NAME[,NAME]] [-no-tls]
                  create config.json, a random token and a TLS certificate
   vm-agent check -config FILE    check the config and exit
   vm-agent run   -config FILE    run the agent
@@ -59,13 +61,14 @@ func main() {
 		listen := fl.String("listen", "", "IP:port for the network channel")
 		serial := fl.String("serial", "", "serial ports, separated by commas")
 		vsock := fl.Uint("vsock", 0, "vsock port for direct connections from the host, such as 8765")
+		tlsNames := fl.String("tls-names", "", "more addresses or names that the host reaches this machine by, separated by commas")
 		noTLS := fl.Bool("no-tls", false, "plain HTTP: the token crosses the network in the clear")
 		_ = fl.Parse(os.Args[2:]) // ExitOnError: it exits instead of returning an error
 		if *vsock > math.MaxUint32 {
 			err = fmt.Errorf("-vsock %d is not a port number", *vsock)
 			break
 		}
-		err = initConfig(*dir, *listen, *serial, uint32(*vsock), *noTLS)
+		err = initConfig(*dir, *listen, *serial, *tlsNames, uint32(*vsock), *noTLS)
 	case "oneshot":
 		path := fl.String("config", defaultConfig(), "config file")
 		in := fl.String("in", "", "file with one raw HTTP request")
@@ -240,9 +243,12 @@ func (a *Agent) serveSerial(ctx context.Context, name string) {
 	}
 }
 
-func initConfig(dir, listen, serial string, vsock uint32, noTLS bool) error {
+func initConfig(dir, listen, serial, tlsNames string, vsock uint32, noTLS bool) error {
 	if dir == "" {
 		return errors.New("init needs -dir")
+	}
+	if tlsNames != "" && (listen == "" || noTLS) {
+		return errors.New("-tls-names needs -listen, and no -no-tls: only the network channel has a certificate")
 	}
 	dir, err := filepath.Abs(dir)
 	if err != nil {
@@ -275,7 +281,11 @@ func initConfig(dir, listen, serial string, vsock uint32, noTLS bool) error {
 		if err != nil {
 			return err
 		}
-		cert, key, err := selfSigned(host)
+		names := []string{host}
+		if tlsNames != "" {
+			names = append(names, strings.Split(tlsNames, ",")...)
+		}
+		cert, key, err := selfSigned(names, time.Now())
 		if err != nil {
 			return err
 		}
@@ -303,8 +313,21 @@ func initConfig(dir, listen, serial string, vsock uint32, noTLS bool) error {
 	return nil
 }
 
-// selfSigned makes a certificate the host can trust directly as its CA file.
-func selfSigned(ip string) (certPEM, keyPEM []byte, err error) {
+var hostName = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$`)
+
+// notAfter is the last day of a certificate made now: in five years. A clock from before this code was
+// written is wrong, since devices without a battery start in 1970 or at the date of their firmware.
+// Nobody can tell how far off it is, so that certificate lasts long enough for any real date.
+func notAfter(now time.Time) time.Time {
+	if written := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC); now.Before(written) {
+		return written.AddDate(20, 0, 0)
+	}
+	return now.AddDate(5, 0, 0)
+}
+
+// selfSigned makes a certificate the host can trust directly as its CA file. names holds the
+// addresses and host names that it is valid for, the one that the agent listens on first.
+func selfSigned(names []string, now time.Time) (certPEM, keyPEM []byte, err error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, nil, err
@@ -316,13 +339,20 @@ func selfSigned(ip string) (certPEM, keyPEM []byte, err error) {
 	name, _ := os.Hostname()
 	t := &x509.Certificate{
 		SerialNumber: serial, Subject: pkix.Name{CommonName: "vm-agent " + name},
-		NotBefore: time.Now().Add(-24 * time.Hour), NotAfter: time.Now().AddDate(5, 0, 0),
+		NotBefore: now.Add(-24 * time.Hour), NotAfter: notAfter(now),
 		KeyUsage:    x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		IsCA:        true, BasicConstraintsValid: true, DNSNames: []string{"vm-agent"},
 	}
-	if a := net.ParseIP(ip); a != nil {
-		t.IPAddresses = []net.IP{a}
+	for i, n := range names {
+		if a := net.ParseIP(n); a != nil {
+			t.IPAddresses = append(t.IPAddresses, a)
+		} else if i > 0 {
+			if !hostName.MatchString(n) {
+				return nil, nil, fmt.Errorf("-tls-names: %q is not an address or a host name", n)
+			}
+			t.DNSNames = append(t.DNSNames, n)
+		}
 	}
 	der, err := x509.CreateCertificate(rand.Reader, t, t, &key.PublicKey, key)
 	if err != nil {

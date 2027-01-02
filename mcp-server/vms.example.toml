@@ -36,6 +36,17 @@ endpoint = "/var/lib/libvirt/qemu/dev-agent.sock"   # the <channel type='unix'> 
 # endpoint = "vsock:42:8765"     # guest CID and port
 # Or no port at all, through the QEMU guest agent:  type = "guest_tools"
 
+# --- A machine with no hypervisor to ask: a router, a board, a cloud server -----------------
+[vms.router]
+platform = "unmanaged"           # no start_on_open, on_close or guest_tools
+guest_os = "linux"
+token_env = "ROUTER_TOKEN"
+
+[vms.router.channel]
+type = "network"
+url = "https://192.168.1.1:8765"
+ca_file = "~/.config/vmmcp/router.pem"
+
 # --- Hyper-V, over the network ---------------------------------------------------------
 [vms.win-dev]
 platform = "hyperv"

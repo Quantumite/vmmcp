@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"log/slog"
@@ -21,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -81,7 +83,8 @@ type streamHost struct {
 	rw     io.ReadWriter
 	frames chan *frame
 
-	executable bool // flag for the next put
+	executable bool  // flag for the next put
+	sizes      []int // body sizes of the response frames so far
 }
 
 func newStreamHost(t testing.TB, rw io.ReadWriter) *streamHost {
@@ -157,6 +160,7 @@ func (h *streamHost) call(op, path, token string, body []byte) (int, []byte) {
 			h.t.Fatalf("wanted response seq %d, got %+v", seq, f.h)
 		}
 		out = append(out, f.body...)
+		h.sizes = append(h.sizes, len(f.body))
 		if !*f.h.More {
 			return f.h.Status, out
 		}
@@ -341,11 +345,107 @@ func TestChannels(t *testing.T) {
 	})
 	t.Run("stream", func(t *testing.T) {
 		a, _ := testAgent(t)
-		checkChannel(t, startStream(t, a).call, t.TempDir(), 2*maxBodyLen) // an exact multiple of the block
+		checkChannel(t, startStream(t, a).call, t.TempDir(), firstBodyLen+2*maxBodyLen) // the last frame is full
 	})
 	t.Run("oneshot", func(t *testing.T) {
 		checkChannel(t, oneshotCaller(t), t.TempDir(), 300_000)
 	})
+}
+
+// slowPort sends at most rate bytes a second, like a serial line.
+type slowPort struct {
+	io.ReadWriteCloser
+	rate int
+}
+
+func (p slowPort) Write(b []byte) (int, error) {
+	time.Sleep(time.Duration(len(b)) * time.Second / time.Duration(p.rate))
+	return p.ReadWriteCloser.Write(b)
+}
+
+// A response's frames must each arrive before the host gives up, whatever the line's speed.
+func TestFramesFitTheLine(t *testing.T) {
+	defer func(d time.Duration) { frameTime = d }(frameTime)
+	frameTime = 200 * time.Millisecond
+	a, _ := testAgent(t)
+	path := filepath.Join(t.TempDir(), "f")
+	want := bytes.Repeat([]byte("0123456789abcdef"), 20_000) // 320 KB
+	for _, c := range []struct {
+		name         string
+		rate, size   int
+		least, limit int // the largest body sent must be between these
+	}{
+		{"slow", 40_000, 60_000, firstBodyLen, 8_000},
+		{"fast", 1 << 30, len(want), maxBodyLen, maxBodyLen},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if err := os.WriteFile(path, want[:c.size], 0o600); err != nil {
+				t.Fatal(err)
+			}
+			host, guest := net.Pipe()
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan struct{})
+			go func() { a.serveStream(ctx, "test", slowPort{guest, c.rate}); close(done) }()
+			defer func() { cancel(); host.Close(); <-done }()
+			h := newStreamHost(t, host)
+			st, got := h.call("get", path, testToken, nil)
+			if st != 200 || !bytes.Equal(got, want[:c.size]) {
+				t.Fatalf("status %d, %d bytes", st, len(got))
+			}
+			if h.sizes[0] != firstBodyLen {
+				t.Errorf("the first frame had %d bytes", h.sizes[0])
+			}
+			if m := slices.Max(h.sizes); m < c.least || m > c.limit {
+				t.Errorf("the largest frame had %d bytes, want %d to %d", m, c.least, c.limit)
+			}
+		})
+	}
+}
+
+// The body sizes around every boundary. An empty last frame, or a missing one, would show here.
+func TestResponseFrames(t *testing.T) {
+	a, _ := testAgent(t)
+	path := filepath.Join(t.TempDir(), "f")
+	h := startStream(t, a)
+	const first, full = firstBodyLen, maxBodyLen
+	for _, want := range [][]int{
+		{1}, {first - 1}, {first}, {first, 1}, {first, full - 1}, {first, full}, {first, full, 1}, {first, full, full},
+	} {
+		size := 0
+		for _, n := range want {
+			size += n
+		}
+		body := bytes.Repeat([]byte("x"), size)
+		if err := os.WriteFile(path, body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		h.sizes = nil
+		if st, got := h.call("get", path, testToken, nil); st != 200 || !bytes.Equal(got, body) || !slices.Equal(h.sizes, want) {
+			t.Errorf("status %d, %d of %d bytes in frames %v, want %v", st, len(got), size, h.sizes, want)
+		}
+	}
+}
+
+// A file that gets shorter while it is pulled must not arrive as if it were complete.
+func TestPullOfAShrinkingFile(t *testing.T) {
+	a, _ := testAgent(t)
+	path := filepath.Join(t.TempDir(), "f")
+	if err := os.WriteFile(path, make([]byte, 300_000), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := startStream(t, a)
+	id, seq, more := newID(), 0, false
+	h.rw.Write(encodeFrame(frameHeader{V: 1, ID: id, Op: "get", Path: path, Token: testToken, Seq: &seq, More: &more}, nil))
+	h.next(id, 10*time.Second)
+	if err := os.Truncate(path, 50_000); err != nil {
+		t.Fatal(err)
+	}
+	h.rw.Write(encodeFrame(frameHeader{V: 1, ID: id, Ack: &seq}, nil))
+	select {
+	case f := <-h.frames:
+		t.Fatalf("a frame of %d bytes came, more %v", len(f.body), *f.h.More)
+	case <-time.After(500 * time.Millisecond):
+	}
 }
 
 // The whole program: init, run, TLS trusted through cert.pem only, stop.
@@ -357,10 +457,10 @@ func TestTLSEndToEnd(t *testing.T) {
 	addr := ln.Addr().String()
 	ln.Close()
 	dir := t.TempDir()
-	if err := initConfig(dir, addr, "", 0, false); err != nil {
+	if err := initConfig(dir, addr, "", "", 0, false); err != nil {
 		t.Fatal(err)
 	}
-	if initConfig(dir, addr, "", 0, false) == nil {
+	if initConfig(dir, addr, "", "", 0, false) == nil {
 		t.Fatal("init replaced an existing config")
 	}
 	cfg, err := loadConfig(filepath.Join(dir, "config.json"))
@@ -671,5 +771,49 @@ func TestBadTokenClosesTheHTTPConnection(t *testing.T) {
 	}
 	if _, err := io.ReadAll(conn); err != nil { // ends when the agent hangs up
 		t.Fatalf("the agent did not hang up: %v", err)
+	}
+}
+
+func TestCertificateNamesAndDates(t *testing.T) {
+	parse := func(names []string, now time.Time) *x509.Certificate {
+		t.Helper()
+		b, _, err := selfSigned(names, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, _ := pem.Decode(b)
+		c, err := x509.ParseCertificate(p.Bytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	now := time.Date(2030, 5, 1, 0, 0, 0, 0, time.UTC)
+	c := parse([]string{"10.0.2.15", "127.0.0.1", "router.lan", "fe80::1"}, now)
+	for _, n := range []string{"10.0.2.15", "127.0.0.1", "router.lan", "fe80::1", "vm-agent"} {
+		if err := c.VerifyHostname(n); err != nil {
+			t.Error(err)
+		}
+	}
+	if c.VerifyHostname("10.0.2.16") == nil || c.VerifyHostname("other.lan") == nil {
+		t.Error("valid for a name that nobody gave")
+	}
+	if c = parse([]string{"10.0.2.15"}, now); len(c.IPAddresses) != 1 || len(c.DNSNames) != 1 {
+		t.Error(c.IPAddresses, c.DNSNames)
+	}
+	// A device without a battery clock: the host, whose clock is right, must still accept it.
+	for _, clock := range []time.Time{time.Unix(0, 0), time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC), now} {
+		c = parse([]string{"10.0.2.15"}, clock)
+		if now.Before(c.NotBefore) || clock.Before(c.NotBefore) || now.AddDate(4, 0, 0).After(c.NotAfter) {
+			t.Errorf("clock %v: valid from %v to %v", clock, c.NotBefore, c.NotAfter)
+		}
+	}
+	for _, bad := range []string{"", "a b", "https://x", "10.0.2.15:8765", "-x"} {
+		if _, _, err := selfSigned([]string{"10.0.2.15", bad}, now); err == nil {
+			t.Errorf("%q was accepted", bad)
+		}
+	}
+	if initConfig(t.TempDir(), "", "", "router.lan", 8765, false) == nil || initConfig(t.TempDir(), "127.0.0.1:1", "", "router.lan", 0, true) == nil {
+		t.Error("-tls-names without a certificate was accepted")
 	}
 }

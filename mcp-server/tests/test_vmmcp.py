@@ -12,12 +12,14 @@ from pathlib import Path
 
 import anyio
 import pytest
+from e2e.slow_serial import slow_line
 from fake_tools import Proxmox, proxmox
 from mcp import Client, StdioServerParameters
 from stub_agent import SENT, TOKEN, Http, Stream, TcpStream, serve
 
 from vmmcp import config, frames, locate, procs
 from vmmcp.errors import VmError
+from vmmcp.providers import provider_for
 from vmmcp.server import build
 from vmmcp.sessions import Manager
 
@@ -83,6 +85,7 @@ def env(tmp_path, monkeypatch):
     text += vm("vbox", "virtualbox", tools, extra=power)
     text += vm("proxmox", "proxmox", tools, "101", power, api.replace("NAME", "proxmox"))
     text += vm("shared", "vmware", network, tail=f'[vms.shared.shared_folder]\nhost_path = "{tmp_path}/share"\nguest_path = "{tmp_path}/share"')
+    text += vm("device", "unmanaged", f'type = "pipe"\nendpoint = "tcp:127.0.0.1:{tcp.server_address[1]}"').replace('ref = "x"\n', "")
     (tmp_path / "vms.toml").write_text(text.replace("\\", "/"), encoding="utf-8")
     yield tmp_path
     for s in servers:
@@ -90,7 +93,7 @@ def env(tmp_path, monkeypatch):
         s.server_close()
 
 
-ALL = ["network", "noisy", "shared"]
+ALL = ["network", "noisy", "shared", "device"]
 if not WINDOWS:
     ALL += ["socket", "vmware", "vbox", "proxmox", "kvm"]
 
@@ -537,7 +540,46 @@ async def test_stream_reconnects_and_early_refusal(env):
     await m.disconnect_all()
 
 
-@posix
+async def test_frames_fit_a_slow_line(env, monkeypatch):
+    """100 KB over a line on which a full frame takes longer than the wait for its ack."""
+    monkeypatch.setattr(frames, "ACK_TIMEOUT", 1)
+    monkeypatch.setattr(frames, "FRAME_TIME", 0.2)
+    sent, size = [], frames.next_size
+
+    def record(was, n, seconds):
+        sent.append(n)
+        return size(was, n, seconds)
+
+    server = serve(TcpStream(("127.0.0.1", 0), Stream))
+    try:
+        async with slow_line(f"tcp:127.0.0.1:{server.server_address[1]}", 40_000) as endpoint:
+            monkeypatch.setattr(frames, "next_size", record)
+            m = Manager(config.Config({"s": config.Vm("s", "unmanaged", "s", "linux", TOKEN, config.Channel("pipe", endpoint=endpoint))}))
+            await m.open("s")
+            assert (await m.get("s").put(str(env / "slow.bin"), BINARY[:100_000]))["bytes"] == 100_000
+            await m.close("s")
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert (env / "slow.bin").read_bytes() == BINARY[:100_000]
+    assert sent[0] == frames.FIRST_BODY and max(sent) <= 8000, sent
+
+
+def test_frame_sizes():
+    first, full = frames.FIRST_BODY, frames.MAX_BODY
+    assert frames.next_size(first, first, 4.4) == first * 5 // 4.4  # 9600 baud
+    assert frames.next_size(first, first, 60) == first  # never less than the first
+    assert frames.next_size(first, first, 0) == full  # a clock too coarse for a fast line
+    assert frames.next_size(full, full, 12) == full  # one pause is not a slow line
+
+
+async def test_vsock_without_support_in_python(monkeypatch):
+    monkeypatch.delattr(socket, "AF_VSOCK", raising=False)
+    with pytest.raises(VmError, match="no vsock support"):
+        await frames.connect("vsock:42:8765")
+
+
+@pytest.mark.skipif(not hasattr(socket, "AF_VSOCK"), reason="this Python has no vsock support")
 async def test_vsock_endpoint(env, monkeypatch):
     """Only the address handling: the connection itself goes to a Unix socket here."""
     real, seen = frames._connect_socket, []
@@ -693,6 +735,7 @@ BASE = '[vms.a]\nplatform = "{p}"\nguest_os = "{g}"\ntoken = "secret-value"\n[vm
         ("vmware", "linux", 'type = "pipe"', "endpoint is required"),
         ("proxmox", "linux", 'type = "guest_tools"', "proxmox] table is required"),
         ("vmware", "linux", 'type = "network"\nurll = "x"', "unknown setting urll"),
+        ("unmanaged", "linux", 'type = "guest_tools"\nusername = "u"\npassword = "p"', "unmanaged has no guest tools"),
     ],
 )
 def test_config_errors(tmp_path, p, g, c, message):
@@ -700,6 +743,21 @@ def test_config_errors(tmp_path, p, g, c, message):
     with pytest.raises(VmError) as e:
         config.load(tmp_path / "c.toml")
     assert message in str(e.value) and "secret-value" not in str(e.value)
+
+
+@pytest.mark.parametrize("power", ["start_on_open = true", 'on_close = "shutdown"'])
+def test_an_unmanaged_machine_has_no_power_control(tmp_path, power):
+    text = '[vms.a]\nplatform = "{}"\nguest_os = "linux"\ntoken = "secret-value"\n{}\n[vms.a.channel]\ntype = "pipe"\nendpoint = "x"\n'
+    path = tmp_path / "c.toml"
+    path.write_text(text.format("unmanaged", power))
+    with pytest.raises(VmError, match="has none"):
+        config.load(path)
+    path.write_text(text.format("kvm", power))
+    config.load(path)
+    path.write_text(text.format("unmanaged", 'start_on_open = false\non_close = "leave"'))
+    cfg = config.load(path)
+    with pytest.raises(VmError, match="no hypervisor"):
+        provider_for(cfg, cfg.vms["a"])
 
 
 def test_config_never_prints_secrets(env):

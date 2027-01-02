@@ -4,7 +4,8 @@
 
 Lets an LLM open a VM by name, run commands or code on it, and move files in and out. It talks
 to the small VM agent in each guest, on KVM/QEMU, Proxmox, Hyper-V, VMware Workstation or VirtualBox,
-over the network, a serial port or pipe, vsock, or the platform's guest tools.
+over the network, a serial port or pipe, vsock, or the platform's guest tools. A machine without a
+hypervisor, such as a router or a cloud server, is `platform = "unmanaged"`: network or pipe only.
 
 | Tool | What it does |
 |---|---|
@@ -120,10 +121,12 @@ With `channel.type = "network"` or `"pipe"` on Proxmox, this also needs the `[vm
 
 ## What has been tested
 
-Every platform above, with real Linux and Windows guests, over every channel it has; KVM/QEMU with Linux
-guests on x86-64 and ARM64. The [Platforms table](https://github.com/Quantumite/vmmcp#platforms) sums
-it up, and [docs/](https://github.com/Quantumite/vmmcp/blob/main/docs/README.md) has the setup and
-results for each platform. The test commands are in
+Proxmox, Hyper-V, VMware Workstation and VirtualBox, each with a real Linux and a real Windows guest over
+every channel it has, and KVM/QEMU with Linux guests. Embedded devices are tested in emulation only.
+[docs/testing.md](https://github.com/Quantumite/vmmcp/blob/main/docs/testing.md) lists what is tested,
+what should work and what nobody has tried, and
+[docs/](https://github.com/Quantumite/vmmcp/blob/main/docs/README.md) has the setup and results for each
+platform. The test commands are in
 [CONTRIBUTING.md](https://github.com/Quantumite/vmmcp/blob/main/CONTRIBUTING.md).
 
 ## Extending

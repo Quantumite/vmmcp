@@ -139,4 +139,6 @@ PROVIDERS = {"hyperv": HyperV, "vmware": VMware, "virtualbox": VirtualBox, "prox
 
 
 def provider_for(cfg: Config, vm: Vm) -> VmProvider:
+    if vm.platform not in PROVIDERS:
+        raise VmError(f"{vm.name} has no hypervisor that this server can ask (platform {vm.platform})")
     return PROVIDERS[vm.platform](cfg, vm)

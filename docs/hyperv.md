@@ -251,7 +251,11 @@ Hyper-V's `lifecycle.py` takes the VM's name in Hyper-V Manager as well.
 With the security fixes of 0.2.1, `smoke.py` (9 of 9) and
 [`security.py`](README.md#the-test-clients) passed on `hv-windows-tools` with the server elevated: a
 3 MiB answer was refused at a 1 MiB `max_file_bytes` before PowerShell Direct copied it, and the entry
-worked afterwards. The Linux guest and the serial entries were not run again.
+worked afterwards.
+
+With what is under "Unreleased" in the [changelog](../CHANGELOG.md), on both guests: `smoke.py` passed
+over the network and PowerShell Direct, and `security.py` on every channel. Over COM2 everything passed
+except some 1 MiB puts: see "Still open" below.
 
 ## What was found
 
@@ -302,6 +306,13 @@ and then tested, step by step on this guest, is in [desktop-helper.md](desktop-h
 
 Still open:
 
+- **A large put over COM2 sometimes fails** with "the host stopped sending" after about 30 seconds.
+  Nothing wrong is saved, and the put can be sent again. In 32 puts of 1 MiB on a busy host, 5 of 16
+  failed with the 0.2.1 server and 6 of 16 with the next one, too few to tell them apart. 24 of the puts
+  went to both guests at once (8 failed) and 8 to the Linux guest alone (3 failed); the first tests, on
+  another day, had none. For each failed put, the Linux guest's port had received about 4,000 bytes too
+  few. The server writes 16 KiB at a time, so the loss seems to be between the pipe and the guest's port,
+  not in the agent. Why is not known. Use the network or PowerShell Direct for large files.
 - A put over COM2 to a Windows file that the agent's account cannot replace sometimes ended as an
   aborted transfer after 10 to 20 seconds instead of a 403. A put to a writable path never did.
 - Whether Hyper-V Administrators membership, without elevation, is enough to open a COM-port pipe.

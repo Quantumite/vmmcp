@@ -95,6 +95,9 @@ jobs:
       - name: Build every release binary
         if: runner.os == 'Linux'
         run: ./build.sh
+      - name: Installer's choice of binary
+        if: runner.os == 'Linux'
+        run: sh install_test.sh && busybox sh install_test.sh
       # Both PowerShells: the installer creates its folder through a different call in each.
       - name: Installer's folder checks, Windows PowerShell 5.1
         if: runner.os == 'Windows'
@@ -115,6 +118,23 @@ jobs:
           ./install_guest_test.ps1
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           powershell -NoProfile -ExecutionPolicy Bypass -File ./install_guest_test.ps1
+
+  # The agent's tests on every other Linux processor it is built for. Go tests its MIPS ports less than
+  # its main ones, so this is where a Go update that breaks one shows up.
+  agent-arch:
+    runs-on: ubuntu-24.04 # for its QEMU 8.2; see test-arch.sh
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: vm-agent/go.mod
+          cache-dependency-path: vm-agent/go.sum
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-user-static
+      - run: ./test-arch.sh
+        working-directory: vm-agent
 
   # golangci-lint checks Linux and Windows code separately, since each has its own files.
   agent-lint:

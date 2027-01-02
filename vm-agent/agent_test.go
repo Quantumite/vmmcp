@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"log/slog"
@@ -357,10 +358,10 @@ func TestTLSEndToEnd(t *testing.T) {
 	addr := ln.Addr().String()
 	ln.Close()
 	dir := t.TempDir()
-	if err := initConfig(dir, addr, "", 0, false); err != nil {
+	if err := initConfig(dir, addr, "", "", 0, false); err != nil {
 		t.Fatal(err)
 	}
-	if initConfig(dir, addr, "", 0, false) == nil {
+	if initConfig(dir, addr, "", "", 0, false) == nil {
 		t.Fatal("init replaced an existing config")
 	}
 	cfg, err := loadConfig(filepath.Join(dir, "config.json"))
@@ -671,5 +672,49 @@ func TestBadTokenClosesTheHTTPConnection(t *testing.T) {
 	}
 	if _, err := io.ReadAll(conn); err != nil { // ends when the agent hangs up
 		t.Fatalf("the agent did not hang up: %v", err)
+	}
+}
+
+func TestCertificateNamesAndDates(t *testing.T) {
+	parse := func(names []string, now time.Time) *x509.Certificate {
+		t.Helper()
+		b, _, err := selfSigned(names, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, _ := pem.Decode(b)
+		c, err := x509.ParseCertificate(p.Bytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	now := time.Now()
+	c := parse([]string{"10.0.2.15", "127.0.0.1", "router.lan", "fe80::1"}, now)
+	for _, n := range []string{"10.0.2.15", "127.0.0.1", "router.lan", "fe80::1", "vm-agent"} {
+		if err := c.VerifyHostname(n); err != nil {
+			t.Error(err)
+		}
+	}
+	if c.VerifyHostname("10.0.2.16") == nil || c.VerifyHostname("other.lan") == nil {
+		t.Error("valid for a name that nobody gave")
+	}
+	if c = parse([]string{"10.0.2.15"}, now); len(c.IPAddresses) != 1 || len(c.DNSNames) != 1 {
+		t.Error(c.IPAddresses, c.DNSNames)
+	}
+	// A device without a battery clock: the host, whose clock is right, must still accept it.
+	for _, clock := range []time.Time{time.Unix(0, 0), now.AddDate(-2, 0, 0), now} {
+		c = parse([]string{"10.0.2.15"}, clock)
+		if now.Before(c.NotBefore) || clock.Before(c.NotBefore) || now.AddDate(4, 0, 0).After(c.NotAfter) {
+			t.Errorf("clock %v: valid from %v to %v", clock, c.NotBefore, c.NotAfter)
+		}
+	}
+	for _, bad := range []string{"", "a b", "https://x", "10.0.2.15:8765", "-x"} {
+		if _, _, err := selfSigned([]string{"10.0.2.15", bad}, now); err == nil {
+			t.Errorf("%q was accepted", bad)
+		}
+	}
+	if initConfig(t.TempDir(), "", "", "router.lan", 8765, false) == nil || initConfig(t.TempDir(), "127.0.0.1:1", "", "router.lan", 0, true) == nil {
+		t.Error("-tls-names without a certificate was accepted")
 	}
 }

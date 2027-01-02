@@ -19,6 +19,9 @@ stopped() { n=0; while pidof vm-agent >/dev/null; do n=$((n + 1)); [ $n -lt 15 ]
 NET="--listen 192.168.1.1:8765 --tls-names 127.0.0.1"
 
 refused "without --full-control it says what to do, and changes nothing" "--full-control" $NET
+printf '#!/bin/sh\nexit 0\n' > /usr/sbin/useradd && chmod 755 /usr/sbin/useradd
+refused "without --full-control it is refused where useradd exists too" "--full-control" $NET
+rm /usr/sbin/useradd
 refused "the console's port is refused" "login console" --full-control --serial /dev/ttyS0
 
 # A device whose clock starts in 1970. The host must accept the certificate that is made now.

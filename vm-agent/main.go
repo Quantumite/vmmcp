@@ -315,16 +315,15 @@ func initConfig(dir, listen, serial, tlsNames string, vsock uint32, noTLS bool) 
 
 var hostName = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$`)
 
-func later(a, b time.Time) time.Time {
-	if a.After(b) {
-		return a
+// notAfter is the last day of a certificate made now: in five years. A clock from before this code was
+// written is wrong, since devices without a battery start in 1970 or at the date of their firmware.
+// Nobody can tell how far off it is, so that certificate lasts long enough for any real date.
+func notAfter(now time.Time) time.Time {
+	if written := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC); now.Before(written) {
+		return written.AddDate(20, 0, 0)
 	}
-	return b
+	return now.AddDate(5, 0, 0)
 }
-
-// clockFloor is a day that is over. A clock that says less is wrong: devices without a battery start
-// in 1970, or at the date of their firmware.
-var clockFloor = time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
 
 // selfSigned makes a certificate the host can trust directly as its CA file. names holds the
 // addresses and host names that it is valid for, the one that the agent listens on first.
@@ -340,7 +339,7 @@ func selfSigned(names []string, now time.Time) (certPEM, keyPEM []byte, err erro
 	name, _ := os.Hostname()
 	t := &x509.Certificate{
 		SerialNumber: serial, Subject: pkix.Name{CommonName: "vm-agent " + name},
-		NotBefore: now.Add(-24 * time.Hour), NotAfter: later(now, clockFloor).AddDate(5, 0, 0),
+		NotBefore: now.Add(-24 * time.Hour), NotAfter: notAfter(now),
 		KeyUsage:    x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		IsCA:        true, BasicConstraintsValid: true, DNSNames: []string{"vm-agent"},

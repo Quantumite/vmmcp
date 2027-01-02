@@ -97,7 +97,9 @@ jobs:
         run: ./build.sh
       - name: Installer's choice of binary
         if: runner.os == 'Linux'
-        run: sh install_test.sh && busybox sh install_test.sh
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends busybox-static
+          sh install_test.sh && busybox sh install_test.sh
       # Both PowerShells: the installer creates its folder through a different call in each.
       - name: Installer's folder checks, Windows PowerShell 5.1
         if: runner.os == 'Windows'

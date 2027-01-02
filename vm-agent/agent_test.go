@@ -689,7 +689,7 @@ func TestCertificateNamesAndDates(t *testing.T) {
 		}
 		return c
 	}
-	now := time.Now()
+	now := time.Date(2030, 5, 1, 0, 0, 0, 0, time.UTC)
 	c := parse([]string{"10.0.2.15", "127.0.0.1", "router.lan", "fe80::1"}, now)
 	for _, n := range []string{"10.0.2.15", "127.0.0.1", "router.lan", "fe80::1", "vm-agent"} {
 		if err := c.VerifyHostname(n); err != nil {
@@ -703,7 +703,7 @@ func TestCertificateNamesAndDates(t *testing.T) {
 		t.Error(c.IPAddresses, c.DNSNames)
 	}
 	// A device without a battery clock: the host, whose clock is right, must still accept it.
-	for _, clock := range []time.Time{time.Unix(0, 0), now.AddDate(-2, 0, 0), now} {
+	for _, clock := range []time.Time{time.Unix(0, 0), time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC), now} {
 		c = parse([]string{"10.0.2.15"}, clock)
 		if now.Before(c.NotBefore) || clock.Before(c.NotBefore) || now.AddDate(4, 0, 0).After(c.NotAfter) {
 			t.Errorf("clock %v: valid from %v to %v", clock, c.NotBefore, c.NotAfter)

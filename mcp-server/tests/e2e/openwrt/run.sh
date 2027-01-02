@@ -32,7 +32,8 @@ if [ ! -e "$DIR/$IMAGE" ]; then
   curl -sSf -o "$DIR/sums-$KIND" "$URL/sha256sums"
   curl -Sf --retry 5 -C - -o "$DIR/$IMAGE.part" "$URL/$IMAGE"
   want=$(sed -n "s/ \*$IMAGE\$//p" "$DIR/sums-$KIND")
-  echo "$want  $DIR/$IMAGE.part" | sha256sum -c --quiet
+  # A bad file must go: the next run would go on from its end.
+  echo "$want  $DIR/$IMAGE.part" | sha256sum -c --quiet || { rm -f "$DIR/$IMAGE.part"; exit 1; }
   mv "$DIR/$IMAGE.part" "$DIR/$IMAGE"
 fi
 

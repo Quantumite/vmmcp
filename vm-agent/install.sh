@@ -66,6 +66,10 @@ fi
 [ -n "$RUNAS" ] || RUNAS=$(sed -n 's/^User=//p' "$UNIT" 2>/dev/null || true)
 if [ -z "$RUNAS" ] && [ -n "$PROCD" ] && [ -e "$RC" ]; then RUNAS=root; fi
 RUNAS=${RUNAS:-vm-agent}
+# The OpenWrt service below runs as root, also where a package has added useradd. So root must be asked for.
+if [ -n "$PROCD" ] && [ "$RUNAS" != root ]; then
+  die "on OpenWrt the agent runs as root, and whoever holds its token controls the device. If that is what you want, add --full-control"
+fi
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 # Names the ready-made binary for a machine. $1 is what "uname -m" says, $2 a program that runs here.
@@ -158,7 +162,7 @@ U
   exit 0
 fi
 
-command -v systemctl >/dev/null || die "neither systemd nor OpenWrt's procd found. The agent is installed; have your system start this at boot, as root: $BIN run -config $ETC/config.json"
+command -v systemctl >/dev/null || die "neither systemd nor OpenWrt's procd found. The agent is installed; have your system start this at boot, as user $RUNAS: $BIN run -config $ETC/config.json"
 
 # virtio-serial ports belong to root alone unless a rule says otherwise.
 if getent group dialout >/dev/null && [ -d "$(dirname "$RULE")" ]; then

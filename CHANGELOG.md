@@ -17,7 +17,6 @@ config file.
   device or a cloud server.
 - Agent: `init -tls-names`, and `install.sh --tls-names`, make the certificate valid for more addresses
   or names, such as the one in front of a forwarded port.
-
 - [docs/testing.md](docs/testing.md): what is tested, what should work, and what nobody has tried.
 
 ### Changed

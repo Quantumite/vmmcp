@@ -342,7 +342,8 @@ ignore the speed). No login console (`getty`) may use the same port.
 
 With no flow control, bytes that arrive while the guest's input buffer is full are lost, and the frame
 with them fails its CRC. A Windows agent asks for a 1 MiB input buffer (`SetupComm`): with the default,
-a Windows Server 2025 guest on Hyper-V dropped bytes in every 1 MiB put.
+a Windows Server 2025 guest on Hyper-V dropped bytes in every 1 MiB put. Bytes can also be lost before
+they reach the guest: in tests on a busy Hyper-V host, about 4,000 bytes of some 1 MiB puts never did.
 
 ## Test vector
 

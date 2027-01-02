@@ -53,7 +53,7 @@ others are for VMs without one.
 | Platform and channel | Linux put | Linux pull | Windows put | Windows pull |
 |---|---|---|---|---|
 | Any platform, network | under 0.2 s | under 0.2 s | under 0.3 s | under 0.2 s |
-| Hyper-V, COM2 | 19 s | 17 s | 19 s | 8 s |
+| Hyper-V, COM2 ([a put can fail](hyperv.md#what-was-found)) | 19 s | 17 s | 19 s | 8 s |
 | Hyper-V, PowerShell Direct | | | 3 s | 3 s |
 | VirtualBox, COM2 | 55 to 64 s | 37 to 40 s | 61 s | 11 s |
 | VirtualBox, guest control | 1 s | 1 s | 25 s | 18 s |

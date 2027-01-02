@@ -70,4 +70,5 @@ change. Run again with what is under "Unreleased" in the [changelog](../CHANGELO
 | Serial port, all tools, 1 MiB each way: both guests on Proxmox, both on VirtualBox, Linux on VMware | pass, at the [same speed](README.md#speed) as before. VirtualBox's Windows guest kept its older agent |
 | Upgrade with `install.sh` on the Linux guests of Proxmox, VirtualBox and VMware, and with `install.ps1` on the Windows guest of Proxmox | pass, accounts and settings kept |
 | OpenWrt on all four kinds of MIPS, the agent's tests on eleven processors, simulated serial lines | pass |
-| Hyper-V, the libvirt suite and its vsock test, VMware's Windows guest, `security.py` | **not run again**. Hyper-V's COM port would be the one to repeat: the size of each part is new there too |
+| Hyper-V, both guests: all tools and `security.py` over the network, COM2 and, on Windows, PowerShell Direct | pass, except that **about a third of the 1 MiB puts over COM2 failed**. The 0.2.1 server fails in the same way: [what is known](hyperv.md#what-was-found) |
+| Hyper-V's start and shutdown, the libvirt suite and its vsock test, VMware's Windows guest, `security.py` elsewhere | **not run again** |

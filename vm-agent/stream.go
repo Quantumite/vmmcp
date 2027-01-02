@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/binary"
@@ -19,9 +20,11 @@ const (
 	frameMagic   = "VMA1"
 	maxHeaderLen = 16384
 	maxBodyLen   = 65536
+	firstBodyLen = 4096 // rule 1: start small, because the line may be slow
 )
 
 var (
+	frameTime      = 5 * time.Second  // rule 1: how long a later frame should take
 	partialTimeout = 15 * time.Second // rule 6
 	ackTimeout     = 30 * time.Second // rule 7
 	uploadIdle     = 30 * time.Second // give up on a put whose host went silent
@@ -372,10 +375,15 @@ func (c *streamConn) run(r *streamReq, h frameHeader, body *io.PipeReader) {
 		var size int64
 		if f, size, err = c.a.get(path); err == nil {
 			defer f.Close()
-			if n, serr := c.respond(r, 200, f); serr != nil || n != size {
-				attrs = append(attrs, "aborted", true)
+			var n int64
+			if n, err = c.respond(r, 200, f, size); err == nil {
+				return
 			}
-			return
+			attrs = append(attrs, "aborted", true)
+			if n > 0 || !errors.Is(err, errShrank) {
+				return
+			}
+			// Nothing was sent yet, so the host can still be told.
 		}
 	default:
 		op, err = "unknown", errf(400, "unknown op")
@@ -387,35 +395,46 @@ func (c *streamConn) run(r *streamReq, h frameHeader, body *io.PipeReader) {
 		out, _ = json.Marshal(v)
 	}
 	body.Close() // an early error must release a sender before it gets the response
-	if _, serr := c.respond(r, status, bytes.NewReader(out)); serr != nil {
+	if _, serr := c.respond(r, status, bytes.NewReader(out), int64(len(out))); serr != nil {
 		attrs = append(attrs, "aborted", true)
 	}
 }
 
+// nextSize is how much body the next frame may have, after one with sent bytes
+// took this long to be acked. It never shrinks: a virtual serial port that
+// pauses for a moment is not a slow one.
+func nextSize(size, sent int, took time.Duration) int {
+	fits := float64(sent) * float64(frameTime) / float64(max(took, time.Millisecond))
+	return int(min(maxBodyLen, max(float64(size), fits)))
+}
+
+var errShrank = errf(409, "the file got shorter while it was read")
+
 // respond sends a response body in frames, waiting for the ack of each frame
-// but the last. It reads one block ahead to know which frame is the last.
-func (c *streamConn) respond(r *streamReq, status int, body io.Reader) (sent int64, err error) {
-	read := func() ([]byte, error) {
-		b := make([]byte, maxBodyLen)
-		n, err := io.ReadFull(body, b)
-		if err == io.EOF || err == io.ErrUnexpectedEOF {
-			err = nil
+// but the last. It looks one byte ahead to know which frame is the last.
+//
+// body must hold length bytes. If it ends early, a file got shorter meanwhile,
+// or if it cannot be read, no last frame is sent: the host then times out. The
+// stream encoding carries no length, so a short file would look complete.
+func (c *streamConn) respond(r *streamReq, status int, body io.Reader, length int64) (sent int64, err error) {
+	in, block, size := bufio.NewReader(body), make([]byte, maxBodyLen), firstBodyLen
+	for seq := 0; ; seq++ {
+		n, err := io.ReadFull(in, block[:size])
+		if err == nil {
+			_, err = in.Peek(1)
 		}
-		return b[:n], err
-	}
-	block, err := read()
-	for seq := 0; err == nil; seq++ {
-		var ahead []byte
-		if len(block) == maxBodyLen {
-			if ahead, err = read(); err != nil {
-				return sent, err // the host times out instead of getting a short file
-			}
-		}
-		more := len(ahead) > 0
-		if err = c.send(r, frameHeader{Status: status, Seq: &seq, More: &more}, block); err != nil {
+		more := err == nil
+		if !more && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
 			return sent, err
 		}
-		sent += int64(len(block))
+		if !more && sent+int64(n) != length {
+			return sent, errShrank
+		}
+		start := time.Now()
+		if err = c.send(r, frameHeader{Status: status, Seq: &seq, More: &more}, block[:n]); err != nil {
+			return sent, err
+		}
+		sent += int64(n)
 		if !more {
 			return sent, nil
 		}
@@ -430,7 +449,6 @@ func (c *streamConn) respond(r *streamReq, status int, body io.Reader) (sent int
 				return sent, r.ctx.Err()
 			}
 		}
-		block = ahead
+		size = nextSize(size, n, time.Since(start))
 	}
-	return sent, err
 }

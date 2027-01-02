@@ -124,6 +124,9 @@ Request frame header:
 - Send a frame in writes of at most 16 KiB. One 64 KiB write did not get through a tested vsock
   device. The host splits every stream write this way, and the agent does on Linux.
 
+Frames carry no total length. So an agent that cannot send all of a file, because it cannot be read or got
+shorter meanwhile, never sends a frame with `more: false`, and the host times out.
+
 A frame with `more: true` never has an empty body, in either direction. A host treats one in an
 answer as an error: empty frames could otherwise go on without end and never reach its size limit.
 
@@ -142,6 +145,14 @@ Ack frame header, with an empty body:
 ## Stream rules
 
 1. **Large bodies** are split over frames with `seq` 0, 1, 2... and `more: true` on all but the last.
+
+   **The sender sizes each frame to the speed of the line.** A frame has to arrive within the 30 seconds
+   of rule 7, and a full one takes 68 seconds at 9600 baud. So the first body is at most 4096 bytes. Each
+   later one is at most what the fastest frame so far would carry in 5 seconds, from the start of sending
+   it to its ack, but never less than 4096 nor more than 65536. Receivers accept any size. A sender that
+   always fills its frames, as the server and the agent did up to 0.2.1, needs about 38400 baud for a
+   body of more than one frame. Requests to the desktop helper may always be full frames, because its
+   pipe is never slow.
 2. **Acks.** The receiver acks every frame that has `more: true`; the sender waits for that ack
    before the next frame. This is the flow control, so a slow serial port is never overrun.
    The last frame is not acked: the response answers a request, and nothing answers a response.

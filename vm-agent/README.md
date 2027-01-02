@@ -143,7 +143,7 @@ host out by holding them. Windows guests and Hyper-V sockets are not supported y
 
 | Guest | Ready-made binary |
 |---|---|
-| Linux | x86-64, x86, ARM64, ARMv7, RISC-V 64 |
+| Linux | x86-64, x86, ARM64, ARMv5 to ARMv7, RISC-V 64, MIPS (32 and 64 bit, both byte orders) |
 | Windows | x86-64, ARM64 |
 
 Others, such as ppc64le and s390x, build with `GOOS=linux GOARCH=... go build`. No change is needed.
@@ -201,7 +201,8 @@ Limits to know about:
 | Linux 6.8 in a QEMU VM | Commands, timeout, 1 MiB round trip and bad token, over an emulated serial port, virtio-serial and vsock (*) | pass |
 | Wine 9 (not real Windows) | All tests that apply, and commands, 300 kB round trip and bad token over a COM port | pass |
 | Linux 6.8 on ARM64, in a QEMU VM on an x86-64 computer | The same as the row above | pass |
-| x86, ARMv7, ARM64, RISC-V 64, ppc64le and s390x, under QEMU user emulation | All tests that need no VM | pass |
+| x86, ARMv5, ARMv7, ARM64, RISC-V 64, MIPS (all four), ppc64le and s390x, under QEMU user emulation | All tests that need no VM | pass |
+| OpenWrt on MIPS, in emulation | `install.sh`, commands and files over network and serial: [`../docs/embedded.md`](../docs/embedded.md#testing) | pass |
 | Windows on ARM64 | nothing: it only builds | **not tested** |
 | Ubuntu 24.04 guest under libvirt, by the MCP server's tests | `install.sh`, commands and files over network, serial and virtio-serial, and a 9p shared folder | pass |
 | The kernel's own vsock host side (`/dev/vhost-vsock`), by the MCP server's tests, in a VM inside a VM | A program put and run, and 2 MB put and pulled, with a 6.8.0-31 guest kernel | pass |
@@ -212,7 +213,8 @@ no `/dev/vhost-vsock`. The guest side is the real kernel driver.
 
 Under Hyper-V, VirtualBox, VMware Workstation and Proxmox VE, `install.sh` and `install.ps1`, the
 service, and every channel were tested with an Ubuntu 24.04 and a Windows Server 2025 guest: see the
-[platform guides](../docs/README.md).
+[platform guides](../docs/README.md). [`../docs/testing.md`](../docs/testing.md) also lists what should work
+and what nobody has tried.
 
 ## Build and test
 

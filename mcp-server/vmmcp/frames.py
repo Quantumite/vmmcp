@@ -21,7 +21,9 @@ from .errors import AnswerTooLarge, VmError
 MAGIC = b"VMA1"
 MAX_HEADER = 16 * 1024
 MAX_BODY = 64 * 1024
-ACK_TIMEOUT: float = 30  # PROTOCOL.md, stream rule 7
+FIRST_BODY = 4 * 1024  # PROTOCOL.md, stream rule 1: start small, because the line may be slow
+FRAME_TIME: float = 5  # rule 1: how long a later frame should take
+ACK_TIMEOUT: float = 30  # rule 7
 STALL = 15  # rule 6: a virtual serial port can pause for seconds
 RECONNECT = 3
 WRITE = 16 * 1024  # some vsock drivers lose larger writes
@@ -45,6 +47,13 @@ def encode(header: dict, body: bytes = b"") -> bytes:
         raise VmError("the path is too long for this channel")
     inner = struct.pack(">II", len(head), len(body)) + head + body
     return MAGIC + inner + struct.pack(">I", zlib.crc32(inner))
+
+
+def next_size(size: int, sent: int, seconds: float) -> int:
+    """How much body the next frame may have, after one with `sent` bytes took `seconds` to be acked.
+
+    It never shrinks: a virtual serial port that pauses for a moment is not a slow one."""
+    return min(MAX_BODY, max(size, int(sent * FRAME_TIME / max(seconds, 0.001))))
 
 
 class Decoder:
@@ -110,7 +119,7 @@ async def connect(endpoint: str) -> tuple[asyncio.StreamReader, asyncio.StreamWr
     """
     if endpoint.startswith("vsock:"):
         if not hasattr(socket, "AF_VSOCK"):
-            raise VmError("vsock only works when this server runs on Linux")
+            raise VmError("this Python has no vsock support. It takes Linux, and a Python built with it: some that uv downloads are not, the system's own usually is")
         cid, port = (int(x) for x in endpoint[6:].split(":"))
         return await asyncio.open_connection(sock=await asyncio.to_thread(_connect_socket, socket.AF_VSOCK, (cid, port)))
     if endpoint.startswith("tcp:"):
@@ -213,24 +222,30 @@ class StreamTransport(httpx.AsyncBaseTransport):
             first["executable"] = True
         wait = request.extensions.get("timeout", {}).get("read") or 60
 
-        chunks = [body[i : i + MAX_BODY] for i in range(0, len(body), MAX_BODY)] or [b""]
         answer = None
-        for seq, chunk in enumerate(chunks):
-            more = seq < len(chunks) - 1
+        seq, at, size = 0, 0, FIRST_BODY
+        while True:
+            chunk = body[at : at + size]
+            at += len(chunk)
+            more = at < len(body)
             head = first if seq == 0 else {"v": 1, "id": rid}
+            started = time.monotonic()
             await self._send({**head, "seq": seq, "more": more}, chunk)
-            if more:
-                header, data = await self._receive(rid, ACK_TIMEOUT)
-                if "status" in header:  # refused early, for example a bad token
-                    answer = header, data
-                    break
-                if header["ack"] != seq:
-                    raise httpx.ReadError("the transfer lost its place")
+            if not more:
+                break
+            header, data = await self._receive(rid, ACK_TIMEOUT)
+            if "status" in header:  # refused early, for example a bad token
+                answer = header, data
+                break
+            if header["ack"] != seq:
+                raise httpx.ReadError("the transfer lost its place")
+            size = next_size(size, len(chunk), time.monotonic() - started)
+            seq += 1
         header, data = answer or await self._receive(rid, wait)
         status, body, seq = header.get("status"), bytearray(data), 0
         limit = request.extensions.get(MAX_ANSWER)
         while header.get("more"):
-            if not data:  # a frame that is not the last is full: empty ones could go on for ever
+            if not data:  # only the last frame may be empty: empty ones could go on for ever
                 await self.aclose()
                 raise httpx.ReadError("the agent sent an empty frame in the middle of an answer")
             await self._send({"v": 1, "id": rid, "ack": seq})

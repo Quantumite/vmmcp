@@ -11,7 +11,8 @@ from urllib.parse import urlsplit
 
 from .errors import VmError
 
-PLATFORMS = ("hyperv", "vmware", "proxmox", "virtualbox", "kvm")
+# unmanaged: a machine with no hypervisor that this server can ask, such as a device or a cloud VM.
+PLATFORMS = ("hyperv", "vmware", "proxmox", "virtualbox", "kvm", "unmanaged")
 CHANNELS = ("network", "pipe", "guest_tools")
 
 
@@ -49,7 +50,7 @@ class Proxmox:
 class Vm:
     name: str
     platform: str
-    ref: str  # Hyper-V, VirtualBox or libvirt name, .vmx path, or Proxmox VMID
+    ref: str  # Hyper-V, VirtualBox or libvirt name, .vmx path, or Proxmox VMID. Not used when unmanaged
     guest_os: str
     token: str = field(repr=False)
     channel: Channel
@@ -145,6 +146,8 @@ def _channel(table: dict, where: str, platform: str, guest_os: str) -> Channel:
     elif channel.type == "pipe" and not channel.endpoint:
         raise VmError(f"{where}: endpoint is required for a pipe")
     elif channel.type == "guest_tools":
+        if platform == "unmanaged":
+            raise VmError(f"{where}: platform unmanaged has no guest tools; use the network or a pipe")
         if platform == "hyperv" and guest_os != "windows":
             raise VmError(f"{where}: Hyper-V guest tools (PowerShell Direct) only reach Windows guests; use a pipe or the network")
         if platform not in ("proxmox", "kvm") and not (channel.username and channel.password):
@@ -162,6 +165,8 @@ def _vm(name: str, table: dict) -> Vm:
         raise VmError(f"{where}: guest_os must be windows or linux")
     if table.get("on_close", "leave") not in ("leave", "shutdown"):
         raise VmError(f"{where}: on_close must be leave or shutdown")
+    if platform == "unmanaged" and (table.get("start_on_open") or table.get("on_close") == "shutdown"):
+        raise VmError(f"{where}: start_on_open and on_close need a hypervisor to ask, and platform unmanaged has none")
     if "channel" not in table:
         raise VmError(f"{where}: a [{where}.channel] table is required")
     channel = _channel(table.pop("channel"), f"{where}.channel", platform, guest_os)

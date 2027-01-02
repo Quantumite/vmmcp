@@ -18,6 +18,7 @@ from stub_agent import SENT, TOKEN, Http, Stream, TcpStream, serve
 
 from vmmcp import config, frames, locate, procs
 from vmmcp.errors import VmError
+from vmmcp.providers import provider_for
 from vmmcp.server import build
 from vmmcp.sessions import Manager
 
@@ -83,6 +84,7 @@ def env(tmp_path, monkeypatch):
     text += vm("vbox", "virtualbox", tools, extra=power)
     text += vm("proxmox", "proxmox", tools, "101", power, api.replace("NAME", "proxmox"))
     text += vm("shared", "vmware", network, tail=f'[vms.shared.shared_folder]\nhost_path = "{tmp_path}/share"\nguest_path = "{tmp_path}/share"')
+    text += vm("device", "unmanaged", f'type = "pipe"\nendpoint = "tcp:127.0.0.1:{tcp.server_address[1]}"').replace('ref = "x"\n', "")
     (tmp_path / "vms.toml").write_text(text.replace("\\", "/"), encoding="utf-8")
     yield tmp_path
     for s in servers:
@@ -90,7 +92,7 @@ def env(tmp_path, monkeypatch):
         s.server_close()
 
 
-ALL = ["network", "noisy", "shared"]
+ALL = ["network", "noisy", "shared", "device"]
 if not WINDOWS:
     ALL += ["socket", "vmware", "vbox", "proxmox", "kvm"]
 
@@ -693,6 +695,7 @@ BASE = '[vms.a]\nplatform = "{p}"\nguest_os = "{g}"\ntoken = "secret-value"\n[vm
         ("vmware", "linux", 'type = "pipe"', "endpoint is required"),
         ("proxmox", "linux", 'type = "guest_tools"', "proxmox] table is required"),
         ("vmware", "linux", 'type = "network"\nurll = "x"', "unknown setting urll"),
+        ("unmanaged", "linux", 'type = "guest_tools"\nusername = "u"\npassword = "p"', "unmanaged has no guest tools"),
     ],
 )
 def test_config_errors(tmp_path, p, g, c, message):
@@ -700,6 +703,21 @@ def test_config_errors(tmp_path, p, g, c, message):
     with pytest.raises(VmError) as e:
         config.load(tmp_path / "c.toml")
     assert message in str(e.value) and "secret-value" not in str(e.value)
+
+
+@pytest.mark.parametrize("power", ["start_on_open = true", 'on_close = "shutdown"'])
+def test_an_unmanaged_machine_has_no_power_control(tmp_path, power):
+    text = '[vms.a]\nplatform = "{}"\nguest_os = "linux"\ntoken = "secret-value"\n{}\n[vms.a.channel]\ntype = "pipe"\nendpoint = "x"\n'
+    path = tmp_path / "c.toml"
+    path.write_text(text.format("unmanaged", power))
+    with pytest.raises(VmError, match="has none"):
+        config.load(path)
+    path.write_text(text.format("kvm", power))
+    config.load(path)
+    path.write_text(text.format("unmanaged", 'start_on_open = false\non_close = "leave"'))
+    cfg = config.load(path)
+    with pytest.raises(VmError, match="no hypervisor"):
+        provider_for(cfg, cfg.vms["a"])
 
 
 def test_config_never_prints_secrets(env):
